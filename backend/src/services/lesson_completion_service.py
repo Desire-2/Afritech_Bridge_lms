@@ -171,6 +171,23 @@ class LessonCompletionService:
             _mixed_video_section_indices,
             _mixed_video_coverage_at,
         )
+        # Heal legacy data: a lesson that was marked completed after actually
+        # watching the video (watch_count > 0) but whose stored coverage never
+        # reached 90% (old persistence bug) is treated as watched. Never-watched
+        # lessons (watch_count == 0) keep failing so the gate stays meaningful.
+        if lesson.content_type == 'video' and getattr(lesson_completion, 'completed', False):
+            if (lesson_completion.video_watch_count or 0) >= 1 and (
+                lesson_completion.video_progress or 0.0
+            ) < VIDEO_WATCH_COMPLETE_THRESHOLD:
+                lesson_completion.video_progress = 100.0
+                lesson_completion.video_completed = True
+                try:
+                    from ..models.user_models import db
+                    db.session.commit()
+                except Exception:
+                    from ..models.user_models import db
+                    db.session.rollback()
+                return True
         if lesson.content_type == 'video':
             return (lesson_completion.video_progress or 0.0) >= VIDEO_WATCH_COMPLETE_THRESHOLD
         # Any non-video lesson may still embed video blocks through mixed/text
@@ -179,6 +196,30 @@ class LessonCompletionService:
         indices = _mixed_video_section_indices(lesson.content_data)
         if not indices:
             return True
+        # Heal legacy completed lessons that actually watched (watch_count>0)
+        # but whose stored per-index coverage is stale.
+        if getattr(lesson_completion, 'completed', False) and (
+            lesson_completion.video_watch_count or 0
+        ) >= 1:
+            try:
+                stored = json.loads(lesson_completion.mixed_video_progress) \
+                    if lesson_completion.mixed_video_progress else {}
+            except (TypeError, ValueError):
+                stored = {}
+            if not isinstance(stored, dict):
+                stored = {}
+            if not all(_mixed_video_coverage_at(stored, i) >= VIDEO_WATCH_COMPLETE_THRESHOLD for i in indices):
+                lesson_completion.mixed_video_progress = json.dumps(
+                    {str(i): 100.0 for i in indices}
+                )
+                lesson_completion.video_completed = True
+                try:
+                    from ..models.user_models import db
+                    db.session.commit()
+                except Exception:
+                    from ..models.user_models import db
+                    db.session.rollback()
+                return True
         try:
             stored = json.loads(lesson_completion.mixed_video_progress) \
                 if lesson_completion.mixed_video_progress else {}

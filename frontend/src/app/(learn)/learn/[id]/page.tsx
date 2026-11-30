@@ -2116,6 +2116,20 @@ const LearningPage = () => {
         const elig = await EnhancedModuleUnlockService.checkModuleUnlockEligibility(lockedModuleInfo.moduleId);
         console.log('✅ Eligibility loaded for module', lockedModuleInfo.moduleId, ':', elig);
         setLockedModuleEligibility(elig);
+        // Reconcile the lesson-completion count with the live re-check so the
+        // "Action items" card and the "See exactly what's missing" modal can
+        // never disagree: a lesson that is marked completed but fails the live
+        // re-check (e.g. video < 90%) counts as not completed here too.
+        try {
+          const failedCount = failedLessonsFromEligibility(elig).length;
+          const total = lockedModuleInfo.previousModuleTotalLessons;
+          const liveCompleted = Math.max(0, Math.min(total, total - failedCount));
+          setLockedModuleInfo((prev) =>
+            prev ? { ...prev, previousModuleLessonsCompleted: liveCompleted } : prev
+          );
+        } catch (_) {
+          /* non-fatal */
+        }
         // Fetch score breakdown for the previous module (the one that must be passed)
         // This gives us the dynamic weights (e.g. quiz becomes 50% when no final assessment)
         try {
