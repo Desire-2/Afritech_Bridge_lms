@@ -1866,8 +1866,14 @@ def grade_module_manual(student_id, module_id):
         if score < 0 or score > 100:
             return jsonify({"error": "Score must be between 0 and 100"}), 400
         
-        # Get all quizzes in this module
-        quizzes = Quiz.query.filter_by(module_id=module_id).all()
+        # Get all quizzes in this module — module-level finals AND lesson-linked
+        lesson_ids = [lesson.id for lesson in Lesson.query.filter_by(module_id=module_id).all()]
+        quizzes = Quiz.query.filter(
+            or_(
+                Quiz.module_id == module_id,
+                Quiz.lesson_id.in_(lesson_ids) if lesson_ids else False
+            )
+        ).all()
         updated_count = 0
         
         # Update all quiz submissions for this student
@@ -1884,8 +1890,13 @@ def grade_module_manual(student_id, module_id):
                 db.session.add(submission)
                 updated_count += 1
         
-        # Get all assignments in this module
-        assignments = Assignment.query.filter_by(module_id=module_id).all()
+        # Get all assignments in this module — module-linked AND lesson-linked
+        assignments = Assignment.query.filter(
+            or_(
+                Assignment.module_id == module_id,
+                Assignment.lesson_id.in_(lesson_ids) if lesson_ids else False
+            )
+        ).all()
         
         # Update all assignment submissions for this student
         for assignment in assignments:
@@ -1949,13 +1960,30 @@ def grade_module_manual(student_id, module_id):
             )
             db.session.add(module_progress)
         
-        # Update module progress with manual grade
+        # Update module progress with the manual grade. Every component is set
+        # to the override so a later recalculation cannot silently dilute it;
+        # the is_manually_graded flag makes the stored values authoritative.
         module_progress.cumulative_score = score
+        module_progress.course_contribution_score = score
+        module_progress.quiz_score = score
+        module_progress.assignment_score = score
+        module_progress.project_score = score
+        module_progress.final_assessment_score = score
         module_progress.status = 'completed'
         module_progress.completed_at = now_local()
+        module_progress.started_at = module_progress.started_at or now_local()
+        module_progress.unlocked_at = module_progress.unlocked_at or now_local()
+        module_progress.prerequisites_met = True
         module_progress.is_manually_graded = True
         db.session.add(module_progress)
-        
+
+        # A graded module should open the next one and refresh course progress,
+        # exactly like the automatic completion path.
+        from ..services.progression_service import ProgressionService
+        ProgressionService._unlock_next_module(student_id, module_id, enrollment.id)
+        from ..services.enrollment_progress_service import EnrollmentProgressService
+        EnrollmentProgressService.sync_enrollment(enrollment, commit=False)
+
         # Commit all changes
         db.session.commit()
         

@@ -386,16 +386,17 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     if (progress === 0 && time === 0 && duration === 0) return; // nothing real yet
     const last = lastReportedRef.current;
     const safeProgress = Math.max(last.progress, progress);
-    const safeTime = time > 0 ? time : last.time;
-    const hadIncrease = safeProgress > last.progress || safeTime > last.time;
-    lastReportedRef.current = { progress: safeProgress, time: safeTime };
+    const nextTime = time > 0 ? time : last.time;
+    const progressIncreased = safeProgress > last.progress;
+    const timeChanged = nextTime > 0 && Math.abs(nextTime - last.time) >= 0.5;
+    lastReportedRef.current = { progress: safeProgress, time: nextTime };
     setVideoProgress(safeProgress);
     if (time > 0 || duration > 0) {
-      setCurrentTime(safeTime);
+      setCurrentTime(nextTime);
       if (duration > 0) setVideoDuration(duration);
     }
-    if (hadIncrease) {
-      reportProgress(safeProgress, safeTime, duration);
+    if (progressIncreased || timeChanged) {
+      reportProgress(safeProgress, nextTime, duration);
     }
   }, [reportProgress]);
 
@@ -542,7 +543,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     const duration = videoDuration || (videoRef.current?.duration ?? 0);
     if (duration > 0) trackerRef.current.setDuration(duration);
-    if (!duration || resumeSeekAppliedRef.current) return;
+    // Only seek when there is a real saved position. A restored coverage
+    // snapshot without a position (e.g. per-index mixed progress) must not
+    // yank a video that is already playing back to 0:00.
+    if (savedTime <= 0 || !duration || resumeSeekAppliedRef.current) return;
 
     if (isDirect && videoRef.current) {
       videoRef.current.currentTime = Math.min(savedTime, duration);

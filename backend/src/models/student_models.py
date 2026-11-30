@@ -941,6 +941,9 @@ class ModuleProgress(db.Model):
     final_assessment_score = db.Column(db.Float, default=0.0)  # 20% - module assessment
     
     cumulative_score = db.Column(db.Float, default=0.0)  # Total weighted score
+    # Admin override: when True the stored cumulative/component scores are
+    # authoritative and must not be recomputed from lesson/assessment data.
+    is_manually_graded = db.Column(db.Boolean, default=False, nullable=False)
     attempts_count = db.Column(db.Integer, default=0)
     max_attempts = db.Column(db.Integer, default=3)
     
@@ -1008,6 +1011,11 @@ class ModuleProgress(db.Model):
         
         Returns a score from 0-100.
         """
+        # Admin manual grades are authoritative: recomputing from lessons or
+        # assessments would silently discard the override on the next read.
+        if self.is_manually_graded and self.cumulative_score is not None:
+            return float(self.cumulative_score)
+
         # Get the module score (average of all lesson scores)
         module_lessons_score = self.calculate_module_score()
         

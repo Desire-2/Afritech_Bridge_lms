@@ -815,10 +815,9 @@ export const LessonContent: React.FC<LessonContentProps> = ({
                   onSwitchToAssignment={() => setCurrentViewMode('assignments')}
                   onGoToNextLesson={() => onNavigate('next')}
                   hasNextLesson={hasNextLesson}
-                  mixedContentVideoProgress={mixedContentVideoProgress}
-                  resumeVideoProgress={savedVideoProgress}
-                  resumeVideoCurrentTime={savedVideoCurrentTime}
-                  resumeVideoCompleted={savedVideoCompleted}
+                  resumeVideoProgress={Math.max(savedVideoProgress, videoProgress)}
+                  resumeVideoCurrentTime={videoCurrentTime > 0 ? videoCurrentTime : savedVideoCurrentTime}
+                  resumeVideoCompleted={savedVideoCompleted || videoProgress >= 90}
                 />
                 )}
                 </CollapsibleCard>
@@ -1967,10 +1966,9 @@ export const LessonContent: React.FC<LessonContentProps> = ({
                   onSwitchToQuiz={() => setCurrentViewMode('quiz')}
                   onSwitchToAssignment={() => setCurrentViewMode('assignments')}
                   onGoToNextLesson={() => onNavigate('next')}
-                  mixedContentVideoProgress={mixedContentVideoProgress}
-                  resumeVideoProgress={savedVideoProgress}
-                  resumeVideoCurrentTime={savedVideoCurrentTime}
-                  resumeVideoCompleted={savedVideoCompleted}
+                  resumeVideoProgress={Math.max(savedVideoProgress, videoProgress)}
+                  resumeVideoCurrentTime={videoCurrentTime > 0 ? videoCurrentTime : savedVideoCurrentTime}
+                  resumeVideoCompleted={savedVideoCompleted || videoProgress >= 90}
               />
             </div>
           </div>

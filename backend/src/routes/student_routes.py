@@ -257,6 +257,94 @@ def _mixed_video_coverage_at(mixed_progress, index):
     return _coerce_float(entry, lo=0.0, hi=100.0) or 0.0
 
 
+def _load_stored_mixed_video_progress(lesson_completion):
+    """Parse the stored per-index coverage JSON into a dict (never raises)."""
+    try:
+        stored = json.loads(lesson_completion.mixed_video_progress) \
+            if lesson_completion.mixed_video_progress else {}
+    except (TypeError, ValueError):
+        stored = {}
+    return stored if isinstance(stored, dict) else {}
+
+
+def _derive_video_completed(lesson, lesson_completion):
+    """Authoritative video-completion flag derived from persisted coverage.
+
+    Mixed (and text lessons with embedded videos) require EVERY video block to
+    reach the watch threshold; single-video lessons use the shared coverage.
+    The client's ``video_completed`` flag is never trusted.
+    """
+    mixed_indices = _mixed_video_section_indices(lesson.content_data)
+    if mixed_indices:
+        stored = _load_stored_mixed_video_progress(lesson_completion)
+        return all(
+            _mixed_video_coverage_at(stored, index) >= VIDEO_WATCH_COMPLETE_THRESHOLD
+            for index in mixed_indices
+        )
+    return (lesson_completion.video_progress or 0.0) >= VIDEO_WATCH_COMPLETE_THRESHOLD
+
+
+def _apply_video_evidence(lesson, lesson_completion, data):
+    """Merge validated video telemetry into a completion record.
+
+    Coverage is monotonic (per-key ``max`` for mixed content), resume position
+    is never reset to zero, and ``video_completed`` is re-derived from the
+    merged evidence. Returns True when unique coverage increased.
+    """
+    coverage_changed = False
+
+    if 'video_progress' in data:
+        new_video = _coerce_float(data['video_progress'], lo=0.0, hi=100.0)
+        if new_video is not None and new_video > (lesson_completion.video_progress or 0.0):
+            lesson_completion.video_progress = new_video
+            coverage_changed = True
+
+    if 'video_current_time' in data:
+        new_pos = _coerce_float(data['video_current_time'], lo=0.0)
+        if new_pos is not None and new_pos > 0:
+            known_duration = lesson_completion.video_duration or _coerce_float(
+                data.get('video_duration'), lo=0.0
+            )
+            if known_duration and known_duration > 0:
+                new_pos = min(new_pos, known_duration)
+            lesson_completion.video_current_time = new_pos
+
+    if 'video_duration' in data:
+        new_duration = _coerce_float(data['video_duration'], lo=0.0)
+        if new_duration is not None and new_duration > 0:
+            lesson_completion.video_duration = new_duration
+
+    if 'mixed_video_progress' in data:
+        incoming = _sanitize_mixed_video_progress(data['mixed_video_progress'])
+        if incoming is not None:
+            existing = _load_stored_mixed_video_progress(lesson_completion)
+            for idx_key, value in incoming.items():
+                new_cov = value['progress'] if isinstance(value, dict) else value
+                old_entry = existing.get(idx_key)
+                old_cov = old_entry.get('progress') if isinstance(old_entry, dict) else old_entry
+                old_cov = _coerce_float(old_cov, lo=0.0, hi=100.0) or 0.0
+                new_cov = _coerce_float(new_cov, lo=0.0, hi=100.0) or 0.0
+                if new_cov > old_cov:
+                    existing[idx_key] = value
+                    coverage_changed = True
+                elif new_cov == old_cov and isinstance(value, dict):
+                    # Keep richer telemetry without regressing coverage.
+                    existing[idx_key] = value
+            lesson_completion.mixed_video_progress = json.dumps(existing)
+
+    derived_completed = _derive_video_completed(lesson, lesson_completion)
+    if derived_completed != bool(lesson_completion.video_completed):
+        lesson_completion.video_completed = derived_completed
+        if derived_completed:
+            # Count completed watches on the false->true transition only.
+            lesson_completion.video_watch_count = (
+                lesson_completion.video_watch_count or 0
+            ) + 1
+            lesson_completion.video_last_watched = now_local()
+
+    return coverage_changed
+
+
 # --- Student Dashboard Routes ---
 
 
@@ -586,16 +674,6 @@ def update_lesson_progress(lesson_id):
         new_scroll = _coerce_float(data['scroll_progress'], lo=0.0, hi=100.0)
         if new_scroll is not None:
             lesson_completion.scroll_progress = max(lesson_completion.scroll_progress or 0.0, new_scroll)
-    if 'video_progress' in data:
-        # "video_progress" is UNIQUE WATCHED COVERAGE (union of observed
-        # intervals), not playback position. Monotonic via max(): an older or
-        # zero report can never overwrite a newer persisted value.
-        new_video = _coerce_float(data['video_progress'], lo=0.0, hi=100.0)
-        if new_video is not None:
-            old_video = lesson_completion.video_progress or 0.0
-            if new_video > old_video:
-                lesson_completion.video_progress = new_video
-                video_progress_changed = True
     if 'time_spent' in data:
         try:
             new_time = int(data['time_spent'])
@@ -605,70 +683,12 @@ def update_lesson_progress(lesson_id):
             pass
 
     # Enhanced video tracking fields (validated; resume position is never
-    # clobbered back to zero by a mount-time report).
-    if 'video_current_time' in data:
-        new_pos = _coerce_float(data['video_current_time'], lo=0.0)
-        if new_pos is not None and new_pos > 0:
-            known_duration = lesson_completion.video_duration or _coerce_float(data.get('video_duration'), lo=0.0)
-            if known_duration and known_duration > 0:
-                new_pos = min(new_pos, known_duration)
-            lesson_completion.video_current_time = new_pos
-    if 'video_duration' in data:
-        new_duration = _coerce_float(data['video_duration'], lo=0.0)
-        if new_duration is not None and new_duration > 0:
-            lesson_completion.video_duration = new_duration
+    # clobbered back to zero by a mount-time report) plus mixed-content
+    # per-index coverage merged monotonically (per-key max). Runs BEFORE the
+    # engagement floor and completion derivation so both see the latest data.
+    if _apply_video_evidence(lesson, lesson_completion, data):
+        video_progress_changed = True
 
-    # Mixed-content per-index coverage: sanitize, then merge monotonically
-    # (per-key max) with whatever is already stored. Must run BEFORE the
-    # video_completed derivation below so completion can consider every video.
-    incoming_mixed = None
-    if 'mixed_video_progress' in data:
-        incoming_mixed = _sanitize_mixed_video_progress(data['mixed_video_progress'])
-        if incoming_mixed is not None:
-            try:
-                existing_mixed = json.loads(lesson_completion.mixed_video_progress) \
-                    if lesson_completion.mixed_video_progress else {}
-            except (TypeError, ValueError):
-                existing_mixed = {}
-            if not isinstance(existing_mixed, dict):
-                existing_mixed = {}
-            for idx_key, value in incoming_mixed.items():
-                new_cov = value['progress'] if isinstance(value, dict) else value
-                old_entry = existing_mixed.get(idx_key)
-                old_cov = old_entry.get('progress') if isinstance(old_entry, dict) else old_entry
-                old_cov = _coerce_float(old_cov, lo=0.0, hi=100.0) or 0.0
-                if new_cov >= old_cov:
-                    existing_mixed[idx_key] = value
-                    video_progress_changed = True
-            lesson_completion.mixed_video_progress = json.dumps(existing_mixed)
-
-    if 'video_completed' in data or video_progress_changed:
-        # DERIVE completion from validated coverage instead of trusting the
-        # client flag: a student who seeks to the end does not get credit.
-        # Mixed lessons require EVERY video section to reach the threshold;
-        # single-video lessons use the overall coverage rule.
-        mixed_indices = _mixed_video_section_indices(lesson.content_data)
-        if mixed_indices:
-            try:
-                stored_mixed = json.loads(lesson_completion.mixed_video_progress) \
-                    if lesson_completion.mixed_video_progress else {}
-            except (TypeError, ValueError):
-                stored_mixed = {}
-            derived_completed = all(
-                _mixed_video_coverage_at(stored_mixed, idx) >= VIDEO_WATCH_COMPLETE_THRESHOLD
-                for idx in mixed_indices
-            )
-        else:
-            derived_completed = (lesson_completion.video_progress or 0.0) >= VIDEO_WATCH_COMPLETE_THRESHOLD
-        old_completed = bool(lesson_completion.video_completed)
-        if derived_completed != old_completed:
-            lesson_completion.video_completed = derived_completed
-            if derived_completed:
-                # Count completed watches on the false->true transition only.
-                # The previous condition incremented on EVERY save once the
-                # counter was non-zero, inflating watch counts unboundedly.
-                lesson_completion.video_watch_count = (lesson_completion.video_watch_count or 0) + 1
-                lesson_completion.video_last_watched = now_local()
     if 'playback_speed' in data:
         speed = _coerce_float(data['playback_speed'], lo=0.25, hi=4.0)
         if speed is not None:
@@ -788,6 +808,8 @@ def update_lesson_progress(lesson_id):
                 "video_current_time": lesson_completion.video_current_time or 0,
                 "video_duration": lesson_completion.video_duration or 0,
                 "video_completed": bool(lesson_completion.video_completed),
+                "video_watch_count": lesson_completion.video_watch_count or 0,
+                "mixed_video_progress": lesson_completion.mixed_video_progress or "{}",
                 "lesson_score": lesson_score,
                 "completed": lesson_completion.completed,
                 "last_updated": lesson_completion.updated_at.isoformat()
@@ -1004,10 +1026,10 @@ def complete_lesson(lesson_id):
                     student_id=current_user_id,
                     lesson_id=lesson_id,
                     completed=False,  # Don't mark as complete yet
-                    reading_progress=data.get('reading_progress', 0.0),
-                    engagement_score=data.get('engagement_score', 0.0),
-                    scroll_progress=data.get('scroll_progress', 0.0),
-                    time_spent=data.get('time_spent', 0),
+                    reading_progress=_coerce_float(data.get('reading_progress'), lo=0.0, hi=100.0) or 0.0,
+                    engagement_score=_coerce_float(data.get('engagement_score'), lo=0.0, hi=100.0) or 0.0,
+                    scroll_progress=_coerce_float(data.get('scroll_progress'), lo=0.0, hi=100.0) or 0.0,
+                    time_spent=int(_coerce_float(data.get('time_spent'), lo=0.0) or 0),
                     completed_at=None,  # Will be set when actually completed
                     updated_at=now_local(),
                     last_accessed=now_local()
@@ -1022,27 +1044,43 @@ def complete_lesson(lesson_id):
     else:
         # Update existing completion with better scores only
         updated = False
-        
-        if data.get('reading_progress') and data.get('reading_progress') > (existing_completion.reading_progress or 0):
-            existing_completion.reading_progress = data.get('reading_progress')
+
+        new_reading = _coerce_float(data.get('reading_progress'), lo=0.0, hi=100.0)
+        if new_reading is not None and new_reading > (existing_completion.reading_progress or 0):
+            existing_completion.reading_progress = new_reading
             updated = True
-        if data.get('engagement_score') and data.get('engagement_score') > (existing_completion.engagement_score or 0):
-            existing_completion.engagement_score = data.get('engagement_score')
+        new_engagement = _coerce_float(data.get('engagement_score'), lo=0.0, hi=100.0)
+        if new_engagement is not None and new_engagement > (existing_completion.engagement_score or 0):
+            existing_completion.engagement_score = new_engagement
             updated = True
-        if data.get('scroll_progress') and data.get('scroll_progress') > (existing_completion.scroll_progress or 0):
-            existing_completion.scroll_progress = data.get('scroll_progress')
+        new_scroll = _coerce_float(data.get('scroll_progress'), lo=0.0, hi=100.0)
+        if new_scroll is not None and new_scroll > (existing_completion.scroll_progress or 0):
+            existing_completion.scroll_progress = new_scroll
             updated = True
-        if data.get('time_spent') and data.get('time_spent') > (existing_completion.time_spent or 0):
-            existing_completion.time_spent = data.get('time_spent')
+        try:
+            new_time_spent = int(data.get('time_spent') or 0)
+        except (TypeError, ValueError):
+            new_time_spent = 0
+        if new_time_spent > (existing_completion.time_spent or 0):
+            existing_completion.time_spent = new_time_spent
             updated = True
-        
+
         # If engagement_score is 0 but lesson is completed, use reading_progress or default to 100
         if existing_completion.completed and (existing_completion.engagement_score or 0) == 0:
             existing_completion.engagement_score = existing_completion.reading_progress or 100.0
             updated = True
-        
+
         if updated:
             existing_completion.updated_at = now_local()
+        existing_completion.last_accessed = now_local()
+
+    # Persist the video evidence carried by the completion request itself.
+    # Completion used to ignore video_progress/mixed_video_progress, so a
+    # learner who finished the video and completed before the next 10-second
+    # autosave was rejected against stale (or missing) coverage.
+    if existing_completion is not None and _apply_video_evidence(lesson, existing_completion, data):
+        existing_completion.updated_at = now_local()
+    if existing_completion is not None:
         existing_completion.last_accessed = now_local()
     
     try:
@@ -1087,11 +1125,14 @@ def complete_lesson(lesson_id):
                     user_progress = UserProgress(
                         user_id=current_user_id,
                         course_id=lesson.module.course_id,
-                        total_time_spent=data.get('time_spent', 0)
+                        total_time_spent=max(0, int(_coerce_float(data.get('time_spent'), lo=0.0) or 0)),
                     )
                     db.session.add(user_progress)
                 else:
-                    user_progress.total_time_spent += data.get('time_spent', 0)
+                    try:
+                        user_progress.total_time_spent += max(0, int(_coerce_float(data.get('time_spent'), lo=0.0) or 0))
+                    except (TypeError, ValueError):
+                        pass
                     user_progress.last_accessed = now_local()
 
                 user_progress.current_lesson_id = lesson_id

@@ -173,20 +173,21 @@ class LessonCompletionService:
         )
         if lesson.content_type == 'video':
             return (lesson_completion.video_progress or 0.0) >= VIDEO_WATCH_COMPLETE_THRESHOLD
-        if lesson.content_type == 'mixed':
-            indices = _mixed_video_section_indices(lesson.content_data)
-            if not indices:
-                return True
-            try:
-                stored = json.loads(lesson_completion.mixed_video_progress) \
-                    if lesson_completion.mixed_video_progress else {}
-            except (TypeError, ValueError):
-                stored = {}
-            return all(
-                _mixed_video_coverage_at(stored, index) >= VIDEO_WATCH_COMPLETE_THRESHOLD
-                for index in indices
-            )
-        return True
+        # Any non-video lesson may still embed video blocks through mixed/text
+        # content. Treat them exactly like mixed lessons so the backend gate
+        # matches the frontend's videoWatchGate (which parses text lessons too).
+        indices = _mixed_video_section_indices(lesson.content_data)
+        if not indices:
+            return True
+        try:
+            stored = json.loads(lesson_completion.mixed_video_progress) \
+                if lesson_completion.mixed_video_progress else {}
+        except (TypeError, ValueError):
+            stored = {}
+        return all(
+            _mixed_video_coverage_at(stored, index) >= VIDEO_WATCH_COMPLETE_THRESHOLD
+            for index in indices
+        )
 
     @staticmethod
     def _check_quiz_requirements(student_id: int, quiz: Quiz) -> Tuple[bool, float, str]:

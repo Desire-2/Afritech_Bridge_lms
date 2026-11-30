@@ -2,6 +2,7 @@ from ..utils.time_utils import now_local
 # Full Credit Service - Award full credit to students for modules
 from datetime import datetime
 from typing import Dict, List
+import json
 from flask import current_app
 import logging
 
@@ -185,6 +186,20 @@ class FullCreditService:
     def _award_lesson_full_credit(student_id: int, lesson_id: int, details: Dict):
         """Award full credit for a lesson"""
         try:
+            lesson = Lesson.query.get(lesson_id)
+
+            # Mixed-content (and text lessons with embedded videos) keep their
+            # per-video coverage in a separate JSON column. Without this a
+            # fully-credited mixed lesson still failed its own video gate
+            # because `mixed_video_progress` held nothing below 90%.
+            mixed_payload = {}
+            if lesson is not None:
+                from ..routes.student_routes import _mixed_video_section_indices
+                mixed_payload = {
+                    str(index): 100.0
+                    for index in (_mixed_video_section_indices(lesson.content_data) or [])
+                }
+
             # Check if lesson completion already exists
             completion = LessonCompletion.query.filter_by(
                 student_id=student_id,
@@ -199,6 +214,10 @@ class FullCreditService:
                 completion.scroll_progress = 100.0
                 completion.video_progress = 100.0
                 completion.video_completed = True
+                if mixed_payload:
+                    completion.mixed_video_progress = json.dumps(mixed_payload)
+                completion.video_watch_count = max(completion.video_watch_count or 0, 1)
+                completion.video_last_watched = now_local()
                 completion.lesson_score = 100.0
                 completion.reading_component_score = 100.0
                 completion.engagement_component_score = 100.0
@@ -218,6 +237,9 @@ class FullCreditService:
                     scroll_progress=100.0,
                     video_progress=100.0,
                     video_completed=True,
+                    mixed_video_progress=json.dumps(mixed_payload) if mixed_payload else None,
+                    video_watch_count=1,
+                    video_last_watched=now_local(),
                     lesson_score=100.0,
                     reading_component_score=100.0,
                     engagement_component_score=100.0,

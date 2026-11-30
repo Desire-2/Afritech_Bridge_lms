@@ -70,6 +70,10 @@ export const useProgressTracking = ({
   const maxReadingProgressRef = useRef<number>(0); // Track maximum reading progress reached
   const maxEngagementScoreRef = useRef<number>(0); // Track maximum engagement score reached
   const [progressLoaded, setProgressLoaded] = useState<boolean>(false);
+  // The lesson id the saved* snapshot belongs to. Consumers must wait for
+  // this to match the active lesson; otherwise a lesson switch briefly exposes
+  // the previous lesson's saved video coverage before the new load resolves.
+  const [loadedProgressLessonId, setLoadedProgressLessonId] = useState<number | null>(null);
   const progressRequestRef = useRef(0);
   const activeLessonIdRef = useRef<number | null>(null);
   const saveInFlightRef = useRef<Promise<any> | null>(null);
@@ -161,13 +165,18 @@ export const useProgressTracking = ({
         }
         
         setProgressLoaded(true);
+        setLoadedProgressLessonId(lessonId);
       } else {
         // No existing progress, start fresh
         setProgressLoaded(true);
+        setLoadedProgressLessonId(lessonId);
       }
     } catch (error) {
       console.error('Failed to load existing progress:', error);
-      if (requestId === progressRequestRef.current) setProgressLoaded(true); // Continue even if load fails
+      if (requestId === progressRequestRef.current) {
+        setProgressLoaded(true); // Continue even if load fails
+        setLoadedProgressLessonId(lessonId);
+      }
     }
   }, [currentLesson]);
 
@@ -380,7 +389,12 @@ export const useProgressTracking = ({
     // This is critical for lessons with assignments: the lesson score is capped
     // at 65% while assignment is pending review, but we must still save the
     // reading/engagement scores so they aren't lost on page reload.
-    const hasMinimumProgress = readingProgress >= 5 || engagementScore >= 5 || scrollProgress >= 5;
+    const hasMinimumProgress =
+      readingProgress >= 5 ||
+      engagementScore >= 5 ||
+      scrollProgress >= 5 ||
+      videoProgress >= 1 ||
+      (mixedVideoProgress && Object.keys(mixedVideoProgress).length > 0);
     const shouldSave = forceSave || hasMinimumProgress;
     
     if (!shouldSave) {
@@ -645,11 +659,13 @@ export const useProgressTracking = ({
       setSavedVideoCurrentTime(0);
       setSavedVideoDuration(0);
       setSavedVideoCompleted(false);
+      setSavedMixedVideoProgress({});
       setIsLessonCompleted(false);
       maxScrollProgressRef.current = 0; // Reset max scroll progress
       maxReadingProgressRef.current = 0; // Reset max reading progress
       maxEngagementScoreRef.current = 0; // Reset max engagement score
       setProgressLoaded(false);
+      setLoadedProgressLessonId(null);
       
       // Then load existing progress from backend
       loadExistingProgress();
@@ -683,11 +699,16 @@ export const useProgressTracking = ({
     if (!currentLesson || !progressLoaded) return;
 
     const saveViaBeacon = () => {
-      // Only save if there's meaningful progress
+      // Only save if there's meaningful progress. Video-only sessions may
+      // never scroll, so video telemetry counts as meaningful too.
       const reading = maxReadingProgressRef.current;
       const engagement = maxEngagementScoreRef.current;
       const scroll = maxScrollProgressRef.current;
-      if (reading < 1 && engagement < 1 && scroll < 1) return;
+      const hasVideoEvidence =
+        (videoProgress || 0) > 0 ||
+        (videoCurrentTime || 0) > 0 ||
+        (mixedVideoProgress && Object.keys(mixedVideoProgress).length > 0);
+      if (reading < 1 && engagement < 1 && scroll < 1 && !hasVideoEvidence) return;
 
       try {
         const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
@@ -704,6 +725,9 @@ export const useProgressTracking = ({
           video_current_time: videoCurrentTime,
           video_duration: videoDuration,
           video_completed: videoCompleted,
+          ...(mixedVideoProgress && Object.keys(mixedVideoProgress).length > 0
+            ? { mixed_video_progress: mixedVideoProgress }
+            : {}),
           auto_saved: true
         });
 
@@ -756,6 +780,7 @@ export const useProgressTracking = ({
     isLessonCompleted,
     completionInProgress,
     progressLoaded,
+    loadedProgressLessonId,
     // True while any video in the lesson is below the 90% watch threshold.
     hasUnwatchedVideo: videoGate.hasUnwatchedVideo,
     savedVideoProgress,

@@ -263,6 +263,25 @@ class ProgressionService:
             
             if existing_completion and existing_completion.completed:
                 return True, "Lesson already completed", existing_completion.to_dict()
+
+            # Video gate: this legacy completion path used to skip the watch
+            # requirement entirely, so a caller could mark an unwatched video
+            # lesson complete (bypassing the canonical student route). Mirror
+            # the authoritative requirement before doing anything else.
+            from ..services.lesson_completion_service import LessonCompletionService
+            from ..routes.student_routes import _mixed_video_section_indices
+            has_video_content = lesson.content_type == 'video' or bool(
+                _mixed_video_section_indices(lesson.content_data)
+            )
+            if has_video_content and (
+                existing_completion is None
+                or not LessonCompletionService._check_video_requirements(
+                    lesson, existing_completion
+                )
+            ):
+                return False, "Watch at least 90% of the lesson video content before completing", {
+                    "requirements": {"video_requirements_met": False}
+                }
             
             # ✅ NEW: Check if lesson has a quiz requirement
             has_quiz, quiz_info = ProgressionService.check_lesson_quiz_requirement(lesson_id)
@@ -841,6 +860,10 @@ class ProgressionService:
         ).first()
         
         if module_progress:
+            # A manual admin grade is authoritative; never overwrite it with
+            # a recomputed lesson average.
+            if getattr(module_progress, 'is_manually_graded', False):
+                return
             # Calculate module score (average of all comprehensive lesson scores)
             # Each lesson score includes: reading + engagement + quiz + assignment
             module_score = module_progress.calculate_module_score()

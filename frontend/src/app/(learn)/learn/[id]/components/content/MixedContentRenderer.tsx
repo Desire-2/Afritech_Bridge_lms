@@ -11,6 +11,7 @@ import {
   type LessonContentBlock,
   type NormalizedLessonContent,
 } from "@/lib/lesson-content";
+import { VIDEO_WATCH_COMPLETE_THRESHOLD } from "@/constants/learningRules";
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -108,13 +109,23 @@ export const MixedContentRenderer: React.FC<MixedContentRendererProps> = ({
           // Key progress by the ORIGINAL flat coverage index so the server can
           // map coverage back to the legacy index space for old and new content.
           const coverageIndex = videoCoverageIndexFor(normalized.sections, sectionIndex, blockIndex);
+          const progressKey = coverageIndex ?? blockIndex;
+          // Restore persisted per-video coverage. Without this every remount,
+          // lesson switch or refresh threw the learner back to 0% and made them
+          // re-watch content they had already finished.
+          const savedCoverage = Math.max(
+            0,
+            Math.min(100, mixedContentVideoProgress?.[progressKey] ?? 0)
+          );
           return (
             <VideoPlayer
               key={key}
               videoUrl={block.url || block.content || ""}
               lessonTitle={lesson.title}
               isMainVideo={false}
-              mixedContentIndex={coverageIndex ?? blockIndex}
+              mixedContentIndex={progressKey}
+              initialProgress={savedCoverage}
+              initialCompleted={savedCoverage >= VIDEO_WATCH_COMPLETE_THRESHOLD}
               onMixedContentVideoProgress={onMixedContentVideoProgress}
               onMixedContentVideoComplete={onMixedContentVideoComplete}
             />
@@ -165,7 +176,7 @@ export const MixedContentRenderer: React.FC<MixedContentRendererProps> = ({
         }
       }
     },
-    [lesson.title, normalized.sections, onMixedContentVideoProgress, onMixedContentVideoComplete]
+    [lesson.title, normalized.sections, onMixedContentVideoProgress, onMixedContentVideoComplete, mixedContentVideoProgress]
   );
 
   const renderSection = useCallback(

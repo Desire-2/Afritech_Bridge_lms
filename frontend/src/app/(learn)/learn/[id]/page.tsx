@@ -28,7 +28,7 @@ import { UnlockAnimation } from './components/UnlockAnimation';
 import { LessonScoreDisplay } from './components/LessonScoreDisplay';
 import { ModuleUnlockErrorDialog } from '@/components/ui/ModuleUnlockErrorDialog';
 import { useProgressTracking } from './hooks/useProgressTracking';
-import { mixedVideoCount } from '@/lib/lesson-content';
+import { normalizeLessonContent, videoCoverageIndices } from '@/lib/lesson-content';
 import { useNotesAutosave } from './hooks/useNotesAutosave';
 import * as NavUtils from './utils/navigationUtils';
 import {
@@ -43,6 +43,7 @@ import {
   CERTIFICATE_PASSING_THRESHOLD,
   DEFAULT_QUIZ_PASSING_THRESHOLD,
   ASSIGNMENT_PASSING_THRESHOLD,
+  VIDEO_WATCH_COMPLETE_THRESHOLD,
   calculateLessonScore,
 } from './utils/learningRules';
 import type { 
@@ -269,13 +270,25 @@ const LearningPage = () => {
   const [mixedContentVideoProgress, setMixedContentVideoProgress] = useState<Record<number, number>>({});
   const [mixedContentVideosCompleted, setMixedContentVideosCompleted] = useState<Set<number>>(new Set());
 
-  // Total number of video sections in a mixed lesson, keyed by the shared
-  // coverage-index contract (legacy flat blocks AND canonical sections).
-  // Used so "video completed" only fires when EVERY video has been watched.
-  const mixedTotalVideoCount = useMemo(() => {
-    if (currentLesson?.content_type !== 'mixed') return 0;
-    return mixedVideoCount(currentLesson?.content_data || '');
+  // Video coverage indices for every video section in a mixed/text lesson.
+  // Text lessons can embed videos too (markdown video URLs are promoted to
+  // video blocks), so they must use the same per-index contract as mixed.
+  const mixedVideoIndices = useMemo(() => {
+    const contentType = currentLesson?.content_type;
+    if (contentType !== 'mixed' && contentType !== 'text') return [] as number[];
+    try {
+      return videoCoverageIndices(
+        normalizeLessonContent(
+          currentLesson?.content_data || '',
+          contentType
+        ).sections
+      );
+    } catch {
+      return [] as number[];
+    }
   }, [currentLesson?.content_type, currentLesson?.content_data]);
+
+  // (mixedTotalVideoCount alias removed; use mixedVideoIndices.length)
 
   // Section-based progress tracking
   const [viewedSections, setViewedSections] = useState(0);
@@ -474,6 +487,7 @@ const LearningPage = () => {
     isLessonCompleted,
     setIsLessonCompleted,
     progressLoaded,
+    loadedProgressLessonId,
     hasUnwatchedVideo,
     savedVideoProgress,
     savedVideoCurrentTime,
@@ -532,7 +546,7 @@ const LearningPage = () => {
   }, [currentLesson?.id]);
 
   useEffect(() => {
-    if (!progressLoaded || !currentLesson) return;
+    if (!progressLoaded || !currentLesson || loadedProgressLessonId !== currentLesson.id) return;
     // Merge (never regress): live watching that outpaces the loaded snapshot
     // must not be overwritten by an older persisted value.
     setVideoProgress(prev => Math.max(prev, savedVideoProgress));
@@ -549,7 +563,7 @@ const LearningPage = () => {
         return merged;
       });
     }
-  }, [currentLesson?.id, progressLoaded, savedVideoProgress, savedVideoCurrentTime, savedVideoDuration, savedVideoCompleted, savedMixedVideoProgress]);
+  }, [currentLesson?.id, progressLoaded, loadedProgressLessonId, savedVideoProgress, savedVideoCurrentTime, savedVideoDuration, savedVideoCompleted, savedMixedVideoProgress]);
 
   // Auto-complete lesson when score threshold is met
   useEffect(() => {
@@ -979,29 +993,28 @@ const LearningPage = () => {
       const updated = { ...prev, [videoIndex]: Math.max(prev[videoIndex] || 0, progress) };
       return updated;
     });
-    // Propagate max video progress to the shared videoProgress state so the
-    // progress-tracking hook correctly weighs video engagement in mixed lessons.
-    // Use functional update with mixedContentVideoProgress to get latest values.
-    setVideoProgress(prev => {
-      // prev is current max; update if current video is higher
-      return Math.max(prev, progress);
-    });
-
   }, []);
 
   const handleMixedContentVideoComplete = useCallback((videoIndex: number) => {
-    setMixedContentVideosCompleted(prev => {
-      const next = new Set([...prev, videoIndex]);
-      // videoCompleted only flips when EVERY video section has been watched.
-      // The backend independently derives this from mixed_video_progress.
-      if (mixedTotalVideoCount === 0 || next.size >= mixedTotalVideoCount) {
-        setVideoCompleted(true);
-      }
-      return next;
-    });
-    // NOTE: the shared videoProgress stays the MAX of per-video coverage —
-    // completing one video must not fabricate 100% credit for the lesson.
-  }, [mixedTotalVideoCount]);
+    setMixedContentVideosCompleted(prev => new Set([...prev, videoIndex]));
+  }, []);
+
+  // Derive honest shared videoProgress (average across every declared video)
+  // and the lesson's videoCompleted flag from the per-index coverage map, so
+  // they can never disagree with the mixed-video reality.
+  useEffect(() => {
+    if (mixedVideoIndices.length === 0) return;
+    const total = mixedVideoIndices.length;
+    const sum = mixedVideoIndices.reduce(
+      (acc, idx) => acc + Math.max(0, Math.min(100, mixedContentVideoProgress[idx] || 0)),
+      0
+    );
+    setVideoProgress(sum / total);
+    const allWatched = mixedVideoIndices.every(
+      (idx) => (mixedContentVideoProgress[idx] || 0) >= VIDEO_WATCH_COMPLETE_THRESHOLD
+    );
+    if (allWatched) setVideoCompleted(true);
+  }, [mixedVideoIndices, mixedContentVideoProgress]);
 
   // Helper function to check if lesson can be manually completed
   const canManuallyComplete = useCallback(() => {

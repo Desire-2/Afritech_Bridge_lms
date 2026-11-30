@@ -42,6 +42,13 @@ export class VideoCoverageTracker {
   private lastTime: number | null = null;
   private position = 0;
   private seekThresholdSec: number;
+  /**
+   * Observations seen before the player reported a duration. They cannot be
+   * turned into coverage yet (coverage needs the denominator), but dropping
+   * them would lose the opening seconds of a session — common for embeds
+   * whose duration resolves one tick after playback starts.
+   */
+  private pendingRanges: Array<[number, number]> = [];
 
   constructor(options?: {
     /** Persisted coverage from a previous session (0-100). Floors the result. */
@@ -66,7 +73,13 @@ export class VideoCoverageTracker {
   /** Provide the real duration once the player reports it. Idempotent. */
   setDuration(durationSec: number): void {
     if (!Number.isFinite(durationSec) || durationSec <= 0) return;
+    const firstDuration = this.duration <= 0;
     this.duration = durationSec;
+    if (firstDuration && this.pendingRanges.length > 0) {
+      const pending = this.pendingRanges;
+      this.pendingRanges = [];
+      for (const [from, to] of pending) this.markRange(from, to);
+    }
   }
 
   /**
@@ -157,7 +170,15 @@ export class VideoCoverageTracker {
   }
 
   private markRange(fromSec: number, toSec: number): void {
-    if (this.duration <= 0) return;
+    if (!(toSec > fromSec)) return;
+    if (this.duration <= 0) {
+      // Duration not known yet: remember the interval so it can be credited
+      // once the player reports its length.
+      if (this.pendingRanges.length < 512) {
+        this.pendingRanges.push([fromSec, toSec]);
+      }
+      return;
+    }
     const start = Math.max(0, Math.floor(fromSec / this.bucketSec));
     const end = Math.min(
       this.bucketCount - 1,

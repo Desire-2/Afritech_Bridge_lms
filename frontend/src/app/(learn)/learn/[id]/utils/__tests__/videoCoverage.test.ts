@@ -133,4 +133,30 @@ describe("VideoCoverageTracker", () => {
     t.observe(8);
     assert.ok(t.coveragePct >= 7, `got ${t.coveragePct}`);
   });
+
+  it("credits observations made before the player reports a duration", () => {
+    const t = new VideoCoverageTracker({ seekThresholdSec: 5 });
+    t.observe(0);
+    t.observe(2);
+    t.observe(4);
+    t.observe(6);
+    assert.equal(t.coveragePct, 0, "coverage must wait for a real duration");
+    t.setDuration(DURATION);
+    assert.ok(
+      t.coveragePct >= 4 && t.coveragePct <= 8,
+      `buffered opening coverage ${t.coveragePct}`,
+    );
+  });
+
+  it("rewatching a completed video never drops restored coverage", () => {
+    const t = new VideoCoverageTracker({ baseCoveragePct: 95 });
+    t.setDuration(DURATION);
+    for (let s = 0; s <= DURATION; s += 2) t.observe(s);
+    assert.ok(t.coveragePct >= 95);
+    // Restart playback from the beginning: a rewind is a seek, not a reset.
+    t.observe(0);
+    t.observe(2);
+    t.observe(4);
+    assert.ok(t.coveragePct >= 95, "rewatch regressed coverage");
+  });
 });
