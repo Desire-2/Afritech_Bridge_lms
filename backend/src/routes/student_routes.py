@@ -6,6 +6,8 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from datetime import datetime
 import json
 import logging
+import re
+from urllib.parse import parse_qs, urlsplit
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
@@ -198,8 +200,24 @@ def _sanitize_mixed_video_progress(raw):
     return cleaned or None
 
 
-def _mixed_video_section_indices(content_data):
-    """Video coverage indices for mixed-content lessons.
+def _parse_mixed_sections(content_data):
+    """Parse mixed/text lesson storage into a list of section-like dicts.
+
+    Accepts a bare array (canonical or legacy) and the older ``{"sections":
+    [...]}`` wrapper the frontend also understands. Returns None when the
+    payload is not structured lesson content (e.g. markdown text lessons).
+    """
+    try:
+        parsed = json.loads(content_data) if content_data else None
+    except (TypeError, ValueError):
+        return None
+    if isinstance(parsed, dict):
+        parsed = parsed.get('sections')
+    return parsed if isinstance(parsed, list) else None
+
+
+def _mixed_video_blocks(content_data):
+    """(coverage_index, url) for every video block in mixed-content lessons.
 
     Mirrors the frontend contract in ``frontend/src/lib/lesson-content.ts``:
 
@@ -211,40 +229,104 @@ def _mixed_video_section_indices(content_data):
       slot per block. Therefore the recorded indices for legacy content stay
       valid after the storage format becomes canonical.
 
-    None when the lesson is not mixed content or the payload cannot be
-    parsed as a list of sections.
+    None when the payload cannot be parsed as structured sections.
     """
-    try:
-        parsed = json.loads(content_data) if content_data else None
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(parsed, list):
+    parsed = _parse_mixed_sections(content_data)
+    if parsed is None:
         return None
 
-    indices = []
+    blocks = []
     coverage = 0
     for section in parsed:
         if not isinstance(section, dict):
             coverage += 1
             continue
 
-        blocks = section.get('blocks')
-        if isinstance(blocks, list):
+        section_blocks = section.get('blocks')
+        if isinstance(section_blocks, list):
             # Canonical section object: phantom heading slot + one per block.
             title = section.get('title')
             if isinstance(title, str) and title.strip():
                 coverage += 1
-            for block in blocks:
+            for block in section_blocks:
                 if isinstance(block, dict) and block.get('type') == 'video':
-                    indices.append(coverage)
+                    url = block.get('url') or block.get('content') or ''
+                    blocks.append((coverage, str(url)))
                 coverage += 1
             continue
 
         if section.get('type') == 'video':
-            indices.append(coverage)
+            url = section.get('url') or section.get('content') or ''
+            blocks.append((coverage, str(url)))
         coverage += 1
 
-    return indices
+    return blocks
+
+
+def _mixed_video_section_indices(content_data):
+    """Video coverage indices for mixed-content lessons (legacy helper)."""
+    blocks = _mixed_video_blocks(content_data)
+    if blocks is None:
+        return None
+    return [index for index, _ in blocks]
+
+
+def _normalize_video_key(url):
+    """Stable identity for a video URL so duplicate embeds share coverage.
+
+    A lesson frequently embeds the same video twice (e.g. a chapter recap).
+    Requiring the learner to watch the identical media twice is a false
+    blocker, so coverage is grouped by provider/id where possible.
+    """
+    raw = (url or '').strip()
+    if not raw:
+        return ''
+    if raw.startswith('//'):
+        raw = 'https:' + raw
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return raw.split('?')[0].split('#')[0].lower()
+
+    host = (parsed.hostname or '').lower()
+    if host.startswith('www.'):
+        host = host[4:]
+    path = parsed.path or ''
+
+    if host == 'youtu.be':
+        video_id = path.strip('/')
+        return f'youtube:{video_id}' if video_id else ''
+    if host.endswith('youtube.com') or host.endswith('youtube-nocookie.com'):
+        video_id = parse_qs(parsed.query).get('v', [''])[0]
+        if not video_id:
+            match = re.search(r'/(?:embed|shorts|live|v)/([^/?#]+)', path)
+            video_id = match.group(1) if match else ''
+        return f'youtube:{video_id}' if video_id else f'{host}{path.rstrip("/")}'
+    if host == 'vimeo.com' or host.endswith('.vimeo.com'):
+        match = re.search(r'/(\d+)', path)
+        return f'vimeo:{match.group(1)}' if match else f'{host}{path.rstrip("/")}'
+    return f'{host}{path.rstrip("/")}'
+
+
+def _mixed_video_requirement_groups(content_data):
+    """Group coverage indices that point at the SAME media URL.
+
+    The video gate is satisfied per group: one index at the completion
+    threshold satisfies every duplicate embed of that URL.
+    """
+    blocks = _mixed_video_blocks(content_data)
+    if not blocks:
+        return []
+
+    groups = {}
+    order = []
+    for index, url in blocks:
+        key = _normalize_video_key(url) or f'__index__:{index}'
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(index)
+    return [groups[key] for key in order]
 
 
 def _mixed_video_coverage_at(mixed_progress, index):
@@ -270,16 +352,21 @@ def _load_stored_mixed_video_progress(lesson_completion):
 def _derive_video_completed(lesson, lesson_completion):
     """Authoritative video-completion flag derived from persisted coverage.
 
-    Mixed (and text lessons with embedded videos) require EVERY video block to
-    reach the watch threshold; single-video lessons use the shared coverage.
-    The client's ``video_completed`` flag is never trusted.
+    Mixed (and text lessons with embedded videos) require EVERY distinct video
+    to reach the watch threshold; duplicate embeds of the same URL share
+    coverage (see ``_mixed_video_requirement_groups``). Single-video lessons
+    use the shared coverage. The client's ``video_completed`` flag is never
+    trusted.
     """
-    mixed_indices = _mixed_video_section_indices(lesson.content_data)
-    if mixed_indices:
+    groups = _mixed_video_requirement_groups(lesson.content_data)
+    if groups:
         stored = _load_stored_mixed_video_progress(lesson_completion)
         return all(
-            _mixed_video_coverage_at(stored, index) >= VIDEO_WATCH_COMPLETE_THRESHOLD
-            for index in mixed_indices
+            any(
+                _mixed_video_coverage_at(stored, index) >= VIDEO_WATCH_COMPLETE_THRESHOLD
+                for index in group
+            )
+            for group in groups
         )
     return (lesson_completion.video_progress or 0.0) >= VIDEO_WATCH_COMPLETE_THRESHOLD
 
@@ -333,9 +420,15 @@ def _apply_video_evidence(lesson, lesson_completion, data):
             lesson_completion.mixed_video_progress = json.dumps(existing)
 
     derived_completed = _derive_video_completed(lesson, lesson_completion)
-    if derived_completed != bool(lesson_completion.video_completed):
-        lesson_completion.video_completed = derived_completed
-        if derived_completed:
+    previously_completed = bool(lesson_completion.video_completed)
+    # A lesson that was already granted video completion keeps its flag: the
+    # live gate governs NEW completions and must never revoke an existing
+    # grant (legacy rows often lost their per-index coverage before the map
+    # existed). `previously_completed` is the SERVER flag, never the client's.
+    effective_completed = derived_completed or previously_completed
+    if effective_completed != previously_completed:
+        lesson_completion.video_completed = effective_completed
+        if effective_completed:
             # Count completed watches on the false->true transition only.
             lesson_completion.video_watch_count = (
                 lesson_completion.video_watch_count or 0

@@ -12,6 +12,10 @@ import {
   firstMediaUrl,
   contentDataToBuilderItems,
   lessonSectionCount,
+  normalizeVideoUrl,
+  videoCoverageGroups,
+  videoCoveragePctByIndex,
+  normalizeLessonContent,
 } from '../lesson-content';
 
 const md = [
@@ -132,5 +136,54 @@ describe('firstMediaUrl', () => {
     assert.equal(firstMediaUrl('', 'video'), '');
     assert.equal(firstMediaUrl('no links in this lesson', 'video'), '');
     assert.equal(firstMediaUrl('https://example.com/notes.pdf', 'video'), '');
+  });
+});
+
+describe('video coverage grouping', () => {
+  const duplicateEmbeds = normalizeLessonContent(
+    JSON.stringify([
+      { type: 'text', content: 'intro' },
+      { type: 'video', url: 'https://www.youtube.com/watch?v=abc123' },
+      { type: 'text', content: 'recap' },
+      { type: 'video', url: 'https://youtu.be/abc123' },
+    ]),
+    'mixed'
+  );
+
+  const distinctVideos = normalizeLessonContent(
+    JSON.stringify([
+      { type: 'video', url: 'https://www.youtube.com/watch?v=aaa' },
+      { type: 'text', content: 'middle' },
+      { type: 'video', url: 'https://www.youtube.com/watch?v=bbb' },
+    ]),
+    'mixed'
+  );
+
+  it('normalizes YouTube URL shapes to the same identity', () => {
+    const id = normalizeVideoUrl('https://www.youtube.com/watch?v=xyz789');
+    assert.equal(normalizeVideoUrl('https://youtu.be/xyz789?t=30'), id);
+    assert.equal(normalizeVideoUrl('https://www.youtube.com/embed/xyz789'), id);
+  });
+
+  it('groups duplicate embeds of one video', () => {
+    const groups = videoCoverageGroups(duplicateEmbeds.sections);
+    assert.deepEqual(groups.map((group) => group.indices), [[1, 3]]);
+  });
+
+  it('keeps distinct videos as separate groups', () => {
+    const groups = videoCoverageGroups(distinctVideos.sections);
+    assert.deepEqual(groups.map((group) => group.indices), [[0], [2]]);
+  });
+
+  it('shares the best coverage across duplicate embeds', () => {
+    const shared = videoCoveragePctByIndex(duplicateEmbeds.sections, { 1: 96, 3: 20 });
+    assert.equal(shared[1], 96);
+    assert.equal(shared[3], 96);
+  });
+
+  it('does not share coverage between distinct videos', () => {
+    const shared = videoCoveragePctByIndex(distinctVideos.sections, { 0: 100, 2: 10 });
+    assert.equal(shared[0], 100);
+    assert.equal(shared[2], 10);
   });
 });

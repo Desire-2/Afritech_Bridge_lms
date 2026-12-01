@@ -10,7 +10,7 @@ import {
 } from '@/constants/learningRules';
 import {
   normalizeLessonContent,
-  videoCoverageIndices,
+  videoCoverageGroups,
 } from '@/lib/lesson-content';
 
 export {
@@ -115,32 +115,39 @@ export function videoWatchGate(input: VideoWatchGateInput): VideoWatchGate {
     };
   }
 
-  let videoCoverage: number[] | null = null;
+  let videoGroups: Array<{ key: string; indices: number[] }> | null = null;
   if (contentType === 'mixed' || contentType === 'text') {
     try {
-      videoCoverage = videoCoverageIndices(
+      videoGroups = videoCoverageGroups(
         normalizeLessonContent(input.contentData ?? '', contentType).sections
       );
     } catch {
-      videoCoverage = null;
+      videoGroups = null;
     }
   }
 
-  if (videoCoverage && videoCoverage.length > 0) {
+  if (videoGroups && videoGroups.length > 0) {
     const progress = input.mixedVideoProgress ?? {};
-    const watchedRatio =
-      videoCoverage.reduce(
-        (sum, index) => sum + clampPercent(progress[index] ?? 0),
+    // Duplicate embeds of the same URL share coverage: a group is watched
+    // when ANY of its indices reached the threshold. Must mirror the backend
+    // `_mixed_video_requirement_groups` contract.
+    const groupCoverage = videoGroups.map((group) =>
+      group.indices.reduce(
+        (best, index) => Math.max(best, clampPercent(progress[index] ?? 0)),
         0
-      ) / (videoCoverage.length * 100);
-    const hasUnwatchedVideo = videoCoverage.some(
-      (index) => clampPercent(progress[index] ?? 0) < VIDEO_WATCH_COMPLETE_THRESHOLD
+      )
+    );
+    const watchedRatio =
+      groupCoverage.reduce((sum, value) => sum + value, 0) /
+      (groupCoverage.length * 100);
+    const hasUnwatchedVideo = groupCoverage.some(
+      (value) => value < VIDEO_WATCH_COMPLETE_THRESHOLD
     );
     return {
       hasVideoContent: true,
       hasUnwatchedVideo,
       videoWatchRatio: watchedRatio,
-      videoCoverage,
+      videoCoverage: videoGroups.flatMap((group) => group.indices),
     };
   }
 
@@ -154,6 +161,6 @@ export function videoWatchGate(input: VideoWatchGateInput): VideoWatchGate {
       !input.videoCompleted &&
       videoProgress < VIDEO_WATCH_COMPLETE_THRESHOLD,
     videoWatchRatio: videoProgress / 100,
-    videoCoverage,
+    videoCoverage: null,
   };
 }

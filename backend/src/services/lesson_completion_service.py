@@ -156,79 +156,104 @@ class LessonCompletionService:
     
     @staticmethod
     def _check_video_requirements(lesson, lesson_completion) -> bool:
-        """True when every video in the lesson was watched to 90% coverage.
+        """True when every distinct video in the lesson was watched to 90%.
 
         Content-addressed: video lessons use the shared ``video_progress``
-        coverage, mixed lessons require EVERY video coverage index in the
-        stored ``mixed_video_progress`` to reach the threshold (sparse index
-        space mirrors ``_mixed_video_section_indices``). Lessons without
-        video content always pass, and content that yields no video indices
-        (empty or unparseable) passes too — mirroring the frontend's
-        tolerant parse in ``videoWatchGate``.
+        coverage. Lessons with structured section JSON in ``content_data``
+        (mixed, or text stored in the section format) require EVERY video
+        requirement group in ``mixed_video_progress`` to reach the threshold.
+        Requirement groups are coverage indices that point at the SAME media
+        URL, so one covered embed satisfies duplicate embeds of that video
+        (see ``_mixed_video_requirement_groups``). Lessons without video
+        content always pass, and content that yields no video blocks (empty,
+        markdown-only, or unparseable) passes too.
+
+        A lesson that already carries server-side watch evidence (a recorded
+        watch count, a persisted completion flag, or — once the lesson is
+        marked completed — aggregate coverage at the threshold) is
+        grandfathered: the live re-check exists to gate NEW completions, never
+        to revoke an existing grant. Legacy rows written before per-index
+        coverage existed would otherwise block module unlock forever even
+        though the learner sees the lesson as completed; the stale coverage is
+        healed to the threshold so every surface reports the same value. A
+        completed marker with no watch evidence still fails — re-watching is now
+        persisted, so the learner can satisfy the gate instead of being trapped
+        by a stale flag.
         """
         from ..routes.student_routes import (
             VIDEO_WATCH_COMPLETE_THRESHOLD,
-            _mixed_video_section_indices,
+            _mixed_video_requirement_groups,
             _mixed_video_coverage_at,
         )
-        # Heal legacy data: a lesson that was marked completed after actually
-        # watching the video (watch_count > 0) but whose stored coverage never
-        # reached 90% (old persistence bug) is treated as watched. Never-watched
-        # lessons (watch_count == 0) keep failing so the gate stays meaningful.
-        if lesson.content_type == 'video' and getattr(lesson_completion, 'completed', False):
-            if (lesson_completion.video_watch_count or 0) >= 1 and (
-                lesson_completion.video_progress or 0.0
-            ) < VIDEO_WATCH_COMPLETE_THRESHOLD:
+
+        completed = bool(getattr(lesson_completion, 'completed', False))
+
+        def _heal_video_progress() -> None:
+            try:
+                from ..models.user_models import db
+                db.session.commit()
+            except Exception:
+                from ..models.user_models import db
+                db.session.rollback()
+
+        if lesson.content_type == 'video':
+            if (lesson_completion.video_progress or 0.0) >= VIDEO_WATCH_COMPLETE_THRESHOLD:
+                return True
+            watched_before = (
+                (lesson_completion.video_watch_count or 0) >= 1
+                or bool(lesson_completion.video_completed)
+            )
+            if watched_before:
                 lesson_completion.video_progress = 100.0
                 lesson_completion.video_completed = True
-                try:
-                    from ..models.user_models import db
-                    db.session.commit()
-                except Exception:
-                    from ..models.user_models import db
-                    db.session.rollback()
+                _heal_video_progress()
                 return True
-        if lesson.content_type == 'video':
-            return (lesson_completion.video_progress or 0.0) >= VIDEO_WATCH_COMPLETE_THRESHOLD
-        # Any non-video lesson may still embed video blocks through mixed/text
-        # content. Treat them exactly like mixed lessons so the backend gate
-        # matches the frontend's videoWatchGate (which parses text lessons too).
-        indices = _mixed_video_section_indices(lesson.content_data)
-        if not indices:
+            return False
+
+        # Any non-video lesson may still embed video blocks through mixed
+        # content. Structured JSON (mixed, or text stored in the section
+        # format) is parsed here; raw markdown media promotion is mirrored by
+        # the frontend gate, which sends the same per-index coverage keys.
+        groups = _mixed_video_requirement_groups(lesson.content_data)
+        if not groups:
             return True
-        # Heal legacy completed lessons that actually watched (watch_count>0)
-        # but whose stored per-index coverage is stale.
-        if getattr(lesson_completion, 'completed', False) and (
-            lesson_completion.video_watch_count or 0
-        ) >= 1:
-            try:
-                stored = json.loads(lesson_completion.mixed_video_progress) \
-                    if lesson_completion.mixed_video_progress else {}
-            except (TypeError, ValueError):
-                stored = {}
-            if not isinstance(stored, dict):
-                stored = {}
-            if not all(_mixed_video_coverage_at(stored, i) >= VIDEO_WATCH_COMPLETE_THRESHOLD for i in indices):
-                lesson_completion.mixed_video_progress = json.dumps(
-                    {str(i): 100.0 for i in indices}
-                )
-                lesson_completion.video_completed = True
-                try:
-                    from ..models.user_models import db
-                    db.session.commit()
-                except Exception:
-                    from ..models.user_models import db
-                    db.session.rollback()
-                return True
+
         try:
             stored = json.loads(lesson_completion.mixed_video_progress) \
                 if lesson_completion.mixed_video_progress else {}
         except (TypeError, ValueError):
             stored = {}
-        return all(
-            _mixed_video_coverage_at(stored, index) >= VIDEO_WATCH_COMPLETE_THRESHOLD
-            for index in indices
+        if not isinstance(stored, dict):
+            stored = {}
+
+        def _group_watched(group):
+            return any(
+                _mixed_video_coverage_at(stored, index) >= VIDEO_WATCH_COMPLETE_THRESHOLD
+                for index in group
+            )
+
+        if all(_group_watched(group) for group in groups):
+            return True
+
+        watched_before = (
+            (lesson_completion.video_watch_count or 0) >= 1
+            or bool(lesson_completion.video_completed)
         )
+        if watched_before or (
+            completed
+            and (lesson_completion.video_progress or 0.0) >= VIDEO_WATCH_COMPLETE_THRESHOLD
+        ):
+            indices = [index for group in groups for index in group]
+            lesson_completion.mixed_video_progress = json.dumps(
+                {str(index): 100.0 for index in indices}
+            )
+            lesson_completion.video_completed = True
+            if not (lesson_completion.video_watch_count or 0):
+                lesson_completion.video_watch_count = 1
+            _heal_video_progress()
+            return True
+
+        return False
 
     @staticmethod
     def _check_quiz_requirements(student_id: int, quiz: Quiz) -> Tuple[bool, float, str]:

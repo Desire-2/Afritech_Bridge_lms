@@ -851,6 +851,17 @@ class EnhancedModuleUnlockService:
                 lesson_requirements["can_complete"] = can_complete_lesson
                 lesson_requirements["reason"] = req_reason
 
+                # A lesson whose requirements are all satisfied IS complete.
+                # Persist that now (flush only — the caller commits the module
+                # completion + next-module unlock atomically) so module status,
+                # sidebar counts and enrollment progress cannot disagree about
+                # a lesson that this very validation is counting as passed.
+                if can_complete_lesson and not completion.completed:
+                    completion.completed = True
+                    completion.completed_at = now_local()
+                    completion.updated_at = now_local()
+                    db.session.flush()
+
                 if not can_complete_lesson:
                     # Get detailed missing requirements
                     missing_reqs = lesson_requirements.get("missing_requirements", [])

@@ -83,6 +83,8 @@ export interface LessonSection {
   id: string;
   title: string;
   blocks: LessonContentBlock[];
+  /** Extra section-level fields from canonical storage, preserved verbatim. */
+  metadata?: Record<string, unknown>;
 }
 
 export type LessonContentFormat = 'sections' | 'blocks' | 'text' | 'empty' | 'invalid';
@@ -868,6 +870,82 @@ export function videoCoverageIndices(sections: LessonSection[]): number[] {
     .map((position) => position.coverageIndex);
 }
 
+/**
+ * Stable identity for a video URL so duplicate embeds share coverage.
+ *
+ * A lesson frequently embeds the same video twice (e.g. a recap). Requiring
+ * the learner to watch the identical media twice is a false blocker, so the
+ * watch gate is evaluated per distinct video. Must stay in sync with the
+ * backend `_normalize_video_key` in `student_routes.py`.
+ */
+export function normalizeVideoUrl(url: string): string {
+  const raw = (url || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw.startsWith('//') ? `https:${raw}` : raw);
+    let host = parsed.hostname.toLowerCase();
+    if (host.startsWith('www.')) host = host.slice(4);
+    const path = parsed.pathname || '';
+
+    if (host === 'youtu.be') {
+      const id = path.replace(/^\/+|\/+$/g, '');
+      return id ? `youtube:${id}` : '';
+    }
+    if (host.endsWith('youtube.com') || host.endsWith('youtube-nocookie.com')) {
+      const id = parsed.searchParams.get('v') || path.match(/\/(?:embed|shorts|live|v)\/([^/?#]+)/)?.[1] || '';
+      return id ? `youtube:${id}` : `${host}${path.replace(/\/+$/, '')}`;
+    }
+    if (host === 'vimeo.com' || host.endsWith('.vimeo.com')) {
+      const id = path.match(/\/(\d+)/)?.[1] || '';
+      return id ? `vimeo:${id}` : `${host}${path.replace(/\/+$/, '')}`;
+    }
+    return `${host}${path.replace(/\/+$/, '')}`;
+  } catch {
+    return raw.split('?')[0].split('#')[0].toLowerCase();
+  }
+}
+
+export interface VideoCoverageGroup {
+  /** Stable identity (normalized URL) shared by duplicate video embeds. */
+  key: string;
+  /** Every coverage index that points at this media. */
+  indices: number[];
+}
+
+/** Video coverage indices grouped by distinct media URL. */
+export function videoCoverageGroups(sections: LessonSection[]): VideoCoverageGroup[] {
+  const groups = new Map<string, number[]>();
+  for (const position of coveragePositions(sections)) {
+    if (position.block.type !== 'video') continue;
+    const url = String(position.block.url || position.block.content || '').trim();
+    const key = normalizeVideoUrl(url) || `__index__:${position.coverageIndex}`;
+    const existing = groups.get(key);
+    if (existing) existing.push(position.coverageIndex);
+    else groups.set(key, [position.coverageIndex]);
+  }
+  return Array.from(groups.entries()).map(([key, indices]) => ({ key, indices }));
+}
+
+/**
+ * Per-index coverage after grouping duplicate URLs: every index in a group
+ * reports the best coverage any of its embeds achieved.
+ */
+export function videoCoveragePctByIndex(
+  sections: LessonSection[],
+  progressByCoverage: Readonly<Record<number, number>> | undefined
+): Record<number, number> {
+  const result: Record<number, number> = {};
+  for (const group of videoCoverageGroups(sections)) {
+    let best = 0;
+    for (const index of group.indices) {
+      const raw = Number(progressByCoverage?.[index] ?? 0);
+      if (Number.isFinite(raw)) best = Math.max(best, Math.max(0, Math.min(100, raw)));
+    }
+    for (const index of group.indices) result[index] = best;
+  }
+  return result;
+}
+
 /** Number of videos in mixed content, tolerant of any storage format. */
 export function mixedVideoCount(raw: string): number {
   return videoCoverageIndices(normalizeMixedContent(raw).sections).length;
@@ -898,11 +976,24 @@ export function videoCoverageIndexFor(
  * so coverage lookups resolve against the same address space the backend
  * persists (`mixed_video_progress`).
  */
+/** Structural step shape shared by the viewer and the normalized content. */
+interface VideoWatchStep {
+  type: string;
+  content?: string;
+  url?: string;
+  blocks?: unknown[];
+  metadata?: Record<string, unknown>;
+}
+
 export function stepVideoWatchPct(
-  steps: StepSection[],
+  steps: VideoWatchStep[],
   normalized: NormalizedLessonContent,
   progressByCoverage: Readonly<Record<number, number>> | undefined
 ): (number | null)[] {
+  // Duplicate embeds of the same video share coverage, so a step never asks
+  // the learner to re-watch media they already finished elsewhere in the
+  // lesson.
+  const groupedProgress = videoCoveragePctByIndex(normalized.sections, progressByCoverage);
   return steps.map((step, stepIndex) => {
     const metadata = step.metadata as
       | { sectionIndex?: number; blockIndices?: number[] }
@@ -911,9 +1002,10 @@ export function stepVideoWatchPct(
     const blockIndices = metadata?.blockIndices;
     // Mirror renderSection: real steps carry their blocks; single-block steps
     // may instead flatten the block onto the step itself.
+    const stepBlocks = step.blocks as LessonContentBlock[] | undefined;
     const addressed: { block: LessonContentBlock; blockIndex: number }[] =
-      step.blocks && step.blocks.length > 0
-        ? step.blocks.map((block, index) => ({
+      stepBlocks && stepBlocks.length > 0
+        ? stepBlocks.map((block, index) => ({
             block,
             blockIndex: blockIndices?.[index] ?? index,
           }))
@@ -929,7 +1021,7 @@ export function stepVideoWatchPct(
       if (block.type !== 'video') continue;
       const coverage = videoCoverageIndexFor(normalized.sections, sectionIndex, blockIndex);
       if (coverage === undefined) continue;
-      const pct = progressByCoverage?.[coverage] ?? 0;
+      const pct = groupedProgress[coverage] ?? 0;
       lowest = lowest === null ? pct : Math.min(lowest, pct);
     }
     return lowest;

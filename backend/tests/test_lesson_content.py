@@ -188,7 +188,9 @@ def test_title_contributes_exactly_one_slot():
 def test_unparseable_payload_returns_none():
     assert _mixed_video_section_indices("not json") is None
     assert _mixed_video_section_indices("") is None
-    assert _mixed_video_section_indices('{"sections": []}') is None
+    assert _mixed_video_section_indices('{"foo": []}') is None
+    # The object-wrapped `sections` form the frontend accepts is valid now.
+    assert _mixed_video_section_indices('{"sections": []}') == []
 
 
 # ── C-7: routes enforce the contract ───────────────────────────────────────

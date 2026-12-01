@@ -28,7 +28,7 @@ import { UnlockAnimation } from './components/UnlockAnimation';
 import { LessonScoreDisplay } from './components/LessonScoreDisplay';
 import { ModuleUnlockErrorDialog } from '@/components/ui/ModuleUnlockErrorDialog';
 import { useProgressTracking } from './hooks/useProgressTracking';
-import { normalizeLessonContent, videoCoverageIndices } from '@/lib/lesson-content';
+import { normalizeLessonContent, videoCoverageGroups } from '@/lib/lesson-content';
 import { useNotesAutosave } from './hooks/useNotesAutosave';
 import * as NavUtils from './utils/navigationUtils';
 import {
@@ -270,25 +270,26 @@ const LearningPage = () => {
   const [mixedContentVideoProgress, setMixedContentVideoProgress] = useState<Record<number, number>>({});
   const [mixedContentVideosCompleted, setMixedContentVideosCompleted] = useState<Set<number>>(new Set());
 
-  // Video coverage indices for every video section in a mixed/text lesson.
-  // Text lessons can embed videos too (markdown video URLs are promoted to
-  // video blocks), so they must use the same per-index contract as mixed.
-  const mixedVideoIndices = useMemo(() => {
+  // Coverage indices for every video section in a mixed/text lesson, grouped
+  // by distinct media URL. Text lessons can embed videos too (markdown video
+  // URLs are promoted to video blocks), so they use the same per-index
+  // contract as mixed lessons. Duplicate embeds of one video share coverage.
+  const mixedVideoGroups = useMemo(() => {
     const contentType = currentLesson?.content_type;
-    if (contentType !== 'mixed' && contentType !== 'text') return [] as number[];
+    if (contentType !== 'mixed' && contentType !== 'text') {
+      return [] as Array<{ key: string; indices: number[] }>;
+    }
     try {
-      return videoCoverageIndices(
+      return videoCoverageGroups(
         normalizeLessonContent(
           currentLesson?.content_data || '',
           contentType
         ).sections
       );
     } catch {
-      return [] as number[];
+      return [] as Array<{ key: string; indices: number[] }>;
     }
   }, [currentLesson?.content_type, currentLesson?.content_data]);
-
-  // (mixedTotalVideoCount alias removed; use mixedVideoIndices.length)
 
   // Section-based progress tracking
   const [viewedSections, setViewedSections] = useState(0);
@@ -553,17 +554,42 @@ const LearningPage = () => {
     setVideoCurrentTime(prev => (savedVideoCurrentTime > 0 ? Math.max(prev, savedVideoCurrentTime) : prev));
     if (savedVideoDuration > 0) setVideoDuration(prev => Math.max(prev, savedVideoDuration));
     if (savedVideoCompleted) setVideoCompleted(true);
-    if (savedMixedVideoProgress && Object.keys(savedMixedVideoProgress).length > 0) {
+    const hasSavedMixed =
+      !!savedMixedVideoProgress && Object.keys(savedMixedVideoProgress).length > 0;
+    // A completed lesson (or one whose server video flag is already set) is
+    // grandfathered, so mirror the backend heal: the player must never demand
+    // a re-watch of media the server has already excused. Aggregate coverage
+    // alone is evidence only once the lesson is marked completed.
+    const legacyGrant =
+      !!savedVideoCompleted || (isLessonCompleted && savedVideoProgress > 0);
+    const legacySeedValue = savedVideoCompleted
+      ? 100
+      : Math.min(100, Math.max(0, savedVideoProgress));
+    const seedGroups =
+      mixedVideoGroups.length > 0 && legacyGrant && legacySeedValue > 0;
+
+    if (hasSavedMixed || seedGroups) {
       setMixedContentVideoProgress(prev => {
         const merged = { ...prev };
-        Object.entries(savedMixedVideoProgress).forEach(([key, cov]) => {
-          const idx = Number(key);
-          if (Number.isFinite(idx)) merged[idx] = Math.max(merged[idx] || 0, cov);
-        });
+        if (hasSavedMixed) {
+          Object.entries(savedMixedVideoProgress).forEach(([key, cov]) => {
+            const idx = Number(key);
+            if (Number.isFinite(idx)) merged[idx] = Math.max(merged[idx] || 0, cov);
+          });
+        }
+        // Fill any group the stored map is missing (legacy rows often only
+        // hold the first video) so duplicate embeds and distinct videos agree.
+        if (seedGroups) {
+          for (const group of mixedVideoGroups) {
+            for (const idx of group.indices) {
+              merged[idx] = Math.max(merged[idx] || 0, legacySeedValue);
+            }
+          }
+        }
         return merged;
       });
     }
-  }, [currentLesson?.id, progressLoaded, loadedProgressLessonId, savedVideoProgress, savedVideoCurrentTime, savedVideoDuration, savedVideoCompleted, savedMixedVideoProgress]);
+  }, [currentLesson?.id, progressLoaded, loadedProgressLessonId, savedVideoProgress, savedVideoCurrentTime, savedVideoDuration, savedVideoCompleted, savedMixedVideoProgress, mixedVideoGroups, isLessonCompleted]);
 
   // Auto-complete lesson when score threshold is met
   useEffect(() => {
@@ -1003,18 +1029,24 @@ const LearningPage = () => {
   // and the lesson's videoCompleted flag from the per-index coverage map, so
   // they can never disagree with the mixed-video reality.
   useEffect(() => {
-    if (mixedVideoIndices.length === 0) return;
-    const total = mixedVideoIndices.length;
-    const sum = mixedVideoIndices.reduce(
-      (acc, idx) => acc + Math.max(0, Math.min(100, mixedContentVideoProgress[idx] || 0)),
-      0
+    if (mixedVideoGroups.length === 0) return;
+    const clamp = (value: number) => Math.max(0, Math.min(100, value));
+    // Average the best coverage of each DISTINCT video (duplicate embeds of
+    // the same URL share coverage) so this derived value matches the backend.
+    const groupCoverage = mixedVideoGroups.map((group) =>
+      group.indices.reduce(
+        (best, idx) => Math.max(best, clamp(mixedContentVideoProgress[idx] || 0)),
+        0
+      )
     );
+    const total = groupCoverage.length;
+    const sum = groupCoverage.reduce((acc, value) => acc + value, 0);
     setVideoProgress(sum / total);
-    const allWatched = mixedVideoIndices.every(
-      (idx) => (mixedContentVideoProgress[idx] || 0) >= VIDEO_WATCH_COMPLETE_THRESHOLD
+    const allWatched = groupCoverage.every(
+      (value) => value >= VIDEO_WATCH_COMPLETE_THRESHOLD
     );
     if (allWatched) setVideoCompleted(true);
-  }, [mixedVideoIndices, mixedContentVideoProgress]);
+  }, [mixedVideoGroups, mixedContentVideoProgress]);
 
   // Helper function to check if lesson can be manually completed
   const canManuallyComplete = useCallback(() => {

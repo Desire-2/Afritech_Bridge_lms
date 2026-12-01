@@ -381,9 +381,19 @@ export const useProgressTracking = ({
     forceSave: boolean = false
   ) => {
     if (!currentLesson || !progressLoaded) return;
-    
-    // Skip if already completed (unless forcing save)
-    if (isLessonCompleted && !forceSave) return;
+
+    // Completed lessons still need their video evidence persisted: a rewatch
+    // (or a repair of legacy coverage) must be recorded even though the lesson
+    // completion flag is already set. Skip only when nothing new was watched.
+    if (isLessonCompleted && !forceSave) {
+      const hasNewVideoCoverage = videoProgress > savedVideoProgress + 0.5;
+      const hasNewMixedCoverage = Object.entries(mixedVideoProgress || {}).some(
+        ([key, value]) =>
+          Number.isFinite(Number(value)) &&
+          Number(value) > (savedMixedVideoProgress[Number(key)] || 0) + 0.5
+      );
+      if (!hasNewVideoCoverage && !hasNewMixedCoverage) return;
+    }
     
     // Always save progress when there's meaningful progress to persist.
     // This is critical for lessons with assignments: the lesson score is capped
@@ -434,7 +444,28 @@ export const useProgressTracking = ({
       if (activeLessonIdRef.current !== lessonId) return response;
 
       console.log('Progress saved successfully', response);
-      
+
+      // Raise the persisted-video floor so the "anything new to save?" guard
+      // above compares against what the backend now actually holds.
+      setSavedVideoProgress(prev => Math.max(prev, videoProgress));
+      if (videoCurrentTime > 0) {
+        setSavedVideoCurrentTime(prev => Math.max(prev, videoCurrentTime));
+      }
+      if (videoDuration > 0) {
+        setSavedVideoDuration(prev => Math.max(prev, videoDuration));
+      }
+      if (videoCompleted) setSavedVideoCompleted(true);
+      setSavedMixedVideoProgress(prev => {
+        const merged = { ...prev };
+        Object.entries(mixedVideoProgress || {}).forEach(([key, value]) => {
+          const idx = Number(key);
+          if (Number.isFinite(idx) && Number.isFinite(Number(value))) {
+            merged[idx] = Math.max(merged[idx] || 0, Number(value));
+          }
+        });
+        return merged;
+      });
+
       // Check if backend auto-completed the lesson
       if (response.auto_completed) {
         console.log('🎉 Lesson auto-completed by backend!', response.completion_message);
@@ -479,7 +510,7 @@ export const useProgressTracking = ({
     } finally {
       if (saveInFlightRef.current === savePromise) saveInFlightRef.current = null;
     }
-  }, [currentLesson, currentModuleId, readingProgress, engagementScore, scrollProgress, videoProgress, videoCurrentTime, videoDuration, videoCompleted, mixedVideoProgress, isLessonCompleted, lessonScore, progressLoaded]);
+  }, [currentLesson, currentModuleId, readingProgress, engagementScore, scrollProgress, videoProgress, videoCurrentTime, videoDuration, videoCompleted, mixedVideoProgress, isLessonCompleted, lessonScore, progressLoaded, savedVideoProgress, savedMixedVideoProgress]);
 
   // Force save progress regardless of score threshold
   // Used when user manually triggers actions like unlocking next module
@@ -684,14 +715,17 @@ export const useProgressTracking = ({
     return () => clearInterval(timer);
   }, [updateReadingProgress, showCelebration]);
 
-  // Auto-save timer with auto-completion check - more frequent for better data persistence
+  // Auto-save timer with auto-completion check - more frequent for better data persistence.
+  // Runs for completed lessons too: re-watching a video (or repairing legacy
+  // coverage) must still persist, and the save guard inside autoSaveProgress
+  // skips the write unless there is genuinely new video evidence.
   useEffect(() => {
-    if (currentLesson && !isLessonCompleted && progressLoaded) {
+    if (currentLesson && progressLoaded) {
       // Save progress every 10 seconds instead of 30 for better data persistence
       const timer = setInterval(() => autoSaveProgress(), 10000);
       return () => clearInterval(timer);
     }
-  }, [currentLesson, autoSaveProgress, isLessonCompleted, progressLoaded]);
+  }, [currentLesson, autoSaveProgress, progressLoaded]);
 
   // Save progress on page unload (refresh/close) and visibility change (tab switch)
   // Uses sendBeacon for reliable delivery during page unload
