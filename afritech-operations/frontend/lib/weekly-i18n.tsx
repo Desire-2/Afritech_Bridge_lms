@@ -64,7 +64,7 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "section.closings": "Daily closings",
 
-    "section.expenses": "Approved expenses",
+    "section.expenses": "Reviewed expenses",
 
     "section.officialCosts": "Official service cost payments",
 
@@ -108,7 +108,7 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "field.providerPayments": "Verified provider payments",
 
-    "field.approvedExpenses": "Approved agent-paid expenses",
+    "field.approvedExpenses": "Reviewed agent-paid expenses",
 
     "field.refunds": "Authorized refunds",
 
@@ -366,7 +366,7 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "statement.7": "Verified provider payments (agent-funded costs + adjustments)",
 
-    "statement.8": "Approved agent-paid expenses",
+    "statement.8": "Reviewed agent-paid expenses",
 
     "statement.9": "Authorized refunds",
 

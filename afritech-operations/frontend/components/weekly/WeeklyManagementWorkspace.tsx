@@ -23,7 +23,7 @@ import {
 } from './weekly-shared';
 
 const REVIEW_STATUSES = ['submitted', 'under_financial_review', 'returned_for_correction'];
-const REVIEW_TABS: ReviewTab[] = ['overview', 'officialCosts', 'momo', 'closings', 'audit'];
+const REVIEW_TABS: ReviewTab[] = ['overview', 'officialCosts', 'momo', 'expenses', 'closings', 'audit'];
 type ViewMode = 'review' | 'all';
 type Flags = { shortage: boolean; pending: boolean; unverified: boolean; missing: boolean };
 const EMPTY_FLAGS: Flags = { shortage: false, pending: false, unverified: false, missing: false };

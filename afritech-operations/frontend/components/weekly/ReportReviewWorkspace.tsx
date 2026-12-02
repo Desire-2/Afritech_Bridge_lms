@@ -27,12 +27,13 @@ import {
   SectionState, UserText, WeeklyBadge, WeeklyExportButtons, weeklyErrorMessage,
 } from './weekly-shared';
 
-export type ReviewTab = 'overview' | 'officialCosts' | 'momo' | 'closings' | 'audit';
+export type ReviewTab = 'overview' | 'officialCosts' | 'momo' | 'expenses' | 'closings' | 'audit';
 
 const REVIEW_TABS: { key: ReviewTab; label: string; icon: ReactNode }[] = [
   { key: 'overview', label: 'review.overviewTab', icon: <ClipboardCheck size={15} /> },
   { key: 'officialCosts', label: 'review.officialTab', icon: <ReceiptText size={15} /> },
   { key: 'momo', label: 'review.momoTab', icon: <Wallet size={15} /> },
+  { key: 'expenses', label: 'ui.tab.expenses', icon: <ReceiptText size={15} /> },
   { key: 'closings', label: 'review.closingsTab', icon: <CalendarDays size={15} /> },
   { key: 'audit', label: 'review.auditTab', icon: <ShieldCheck size={15} /> },
 ];
@@ -78,6 +79,8 @@ export default function ReportReviewWorkspace({ reportId, tab, onTabChange, onBa
   const detail = useFetch<any>(`/api/weekly-reports/${reportId}`, [reportId]);
   const closings = useFetch<any>(
     tab === 'closings' ? `/api/weekly-reports/${reportId}/daily-closings` : '', [tab, reportId]);
+  const expenses = useFetch<any>(
+    tab === 'expenses' ? `/api/weekly-reports/${reportId}/expenses` : '', [tab, reportId]);
   const audit = useFetch<any>(
     tab === 'audit' ? `/api/weekly-reports/${reportId}/audit` : '', [tab, reportId]);
 
@@ -132,6 +135,7 @@ export default function ReportReviewWorkspace({ reportId, tab, onTabChange, onBa
   async function refresh() {
     detail.reload();
     closings.reload();
+    expenses.reload();
     audit.reload();
     onChanged?.();
   }
@@ -544,6 +548,59 @@ export default function ReportReviewWorkspace({ reportId, tab, onTabChange, onBa
                         </div>
                       </div>
                     )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {tab === 'expenses' && (
+            <section className="rv-panel">
+              <div className="rv-panel-head">
+                <div>
+                  <h3>{t('ui.tab.expenses')}</h3>
+                  <p>{t('ui.label.expenseNote')}</p>
+                </div>
+                <ReviewPill tone={(calc.expenses || []).some((row: any) => row.paid_by === 'agent') ? 'warn' : 'neutral'}>
+                  {fmtMoney(c.approved_collection_expenses)}
+                </ReviewPill>
+              </div>
+              <div className="rv-panel-body rv-panel-body-flush">
+                <SectionState loading={expenses.loading} error={expenses.error} onRetry={expenses.reload} />
+                {!expenses.loading && !expenses.error && (expenses.data?.items || []).length === 0 && (
+                  <p className="rv-empty">{t('ui.list.empty')}</p>
+                )}
+                {(expenses.data?.items || []).map((row: any) => (
+                  <div className="rv-item" key={row.id}>
+                    <div className="rv-item-main">
+                      <div className="rv-item-title">
+                        <ReceiptText size={15} />
+                        <strong>{row.category || t('ui.tab.expenses')}</strong>
+                        <WeeklyBadge status={row.payment_status} />
+                        {row.paid_by && (
+                          <ReviewPill tone={row.paid_by === 'agent' ? 'warn' : 'neutral'}>
+                            {t(`ui.payer.${row.paid_by}`)}
+                          </ReviewPill>
+                        )}
+                      </div>
+                      <div className="rv-item-grid">
+                        <span>{t('ui.label.date')}: {fmtDate(row.date)}</span>
+                        <span>{t('field.amount')}: {fmtMoney(row.amount)}</span>
+                        <span>{t('ui.label.paidByMethod')}: {row.paid_by ? t(`ui.payer.${row.paid_by}`) : t('ui.label.notRecorded')} · {row.payment_source || '—'}</span>
+                        <span>{t('ui.label.approver')}: {row.approver_name || '—'}</span>
+                      </div>
+                      {row.description && <p className="rv-item-note"><UserText value={row.description} /></p>}
+                      {row.notes && <p className="rv-item-note"><strong>{t('field.comments')}:</strong> <UserText value={row.notes} /></p>}
+                      <div className="rv-item-actions">
+                        {row.receipt_path && (
+                          <a className="rv-link-btn"
+                            href={row.receipt_path.startsWith('/') ? row.receipt_path : `/${row.receipt_path}`}
+                            target="_blank" rel="noreferrer">
+                            <Download size={13} /> {t('ui.label.receipt')}
+                          </a>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
