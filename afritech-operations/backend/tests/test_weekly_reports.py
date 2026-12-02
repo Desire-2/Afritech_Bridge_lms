@@ -146,12 +146,14 @@ def _txn(employee, day, price=1000, cost=400, status='completed', paid=True, cas
     return t
 
 
-def _expense(day, amount=250, status='approved', code='cash', description='WKE-test expense'):
+def _expense(day, amount=250, status='approved', code='cash', description='WKE-test expense',
+             paid_by=None):
     pm = PaymentMethod.query.filter_by(code=code).first()
     e = Expense(amount=amount, category='transport', description=description,
                 expense_date=day, payment_method_id=pm.id,
                 submitted_by=_user('agent@afritech.dev').id,
-                approved_by=_user('manager@afritech.dev').id, status=status)
+                approved_by=_user('manager@afritech.dev').id, status=status,
+                paid_by=paid_by)
     db.session.add(e)
     db.session.flush()
     return e
@@ -484,6 +486,42 @@ class TestCalculation:
         assert calc['components']['verified_service_costs'] == '0.00'
         assert calc['components']['expected_remittance'] == '650.00'
         assert len(calc['expenses']) == 2
+
+    def test_only_agent_paid_expenses_reduce_expected_remittance(self, client, admin_hdr):
+        emp = _agent()
+        week = _future_week()
+        day = week + timedelta(days=2)
+        _txn(emp, day, price=1000, cost=400)
+        _expense(day, amount=250, status='approved', code='cash', paid_by='agent',
+                 description='WKE-agent-cash')
+        # The payer, not the payment method, decides eligibility: an agent-paid
+        # MoMo expense is still reimbursable from the week's cash.
+        _expense(day, amount=300, status='approved', code='momo', paid_by='agent',
+                 description='WKE-agent-momo')
+        _expense(day, amount=400, status='approved', code='cash', paid_by='company',
+                 description='WKE-company-cash')
+        _expense(day, amount=50, status='approved', code='momo', paid_by='company',
+                 description='WKE-company-momo')
+        # `paid` is the other reviewed state; the payer still decides.
+        _expense(day, amount=25, status='paid', code='cash', paid_by='agent',
+                 description='WKE-agent-paid')
+        _expense(day, amount=60, status='paid', code='momo', paid_by='company',
+                 description='WKE-company-paid')
+        _expense(day, amount=75, status='pending', code='cash', paid_by='agent',
+                 description='WKE-agent-pending')
+        # Rows created before the payer column keep the old explicit fallback.
+        _expense(day, amount=100, status='approved', code='cash',
+                 description='WKE-legacy-cash')
+        db.session.commit()
+
+        report = _generate(client, admin_hdr, emp, week)
+        calc = svc.build_calculation(report)
+        assert calc['components']['approved_collection_expenses'] == '675.00'
+        assert calc['components']['expected_remittance'] == '325.00'
+        assert {row['description'] for row in calc['expenses']} == {
+            'WKE-agent-cash', 'WKE-agent-momo', 'WKE-agent-paid',
+            'WKE-legacy-cash'}
+        assert {row['paid_by'] for row in calc['expenses']} == {'agent', None}
 
     def test_expense_linked_to_one_report_only(self, client, admin_hdr):
         emp = _agent()

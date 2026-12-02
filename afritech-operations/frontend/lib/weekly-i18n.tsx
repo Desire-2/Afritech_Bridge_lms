@@ -108,7 +108,7 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "field.providerPayments": "Verified provider payments",
 
-    "field.approvedExpenses": "Approved collection-funded expenses",
+    "field.approvedExpenses": "Approved agent-paid expenses",
 
     "field.refunds": "Authorized refunds",
 
@@ -366,7 +366,7 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "statement.7": "Verified provider payments (agent-funded costs + adjustments)",
 
-    "statement.8": "Approved collection-funded expenses",
+    "statement.8": "Approved agent-paid expenses",
 
     "statement.9": "Authorized refunds",
 
@@ -572,6 +572,16 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "ui.label.paymentSource": "Payment source",
 
+    "ui.label.paidBy": "Paid by",
+
+    "ui.label.paidByMethod": "Paid by / method",
+
+    "ui.label.notRecorded": "Not recorded",
+
+    "ui.payer.agent": "Service agent",
+
+    "ui.payer.company": "Afritech Bridge",
+
     "ui.label.receipt": "Receipt",
 
     "ui.label.approver": "Approver",
@@ -632,7 +642,7 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "ui.label.evidenceHelp": "PDF, PNG, JPG or WEBP, up to 10 MB.",
 
-    "ui.label.expenseNote": "Only approved collection-funded expenses in the calculation reduce expected remittance.",
+    "ui.label.expenseNote": "Only approved expenses paid by the service agent reduce expected remittance. Expenses paid directly by Afritech Bridge do not.",
 
     "ui.label.costPaymentNote": "Customer payment status never proves who funded an official cost. A guided own-funds answer reduces expected remittance immediately and is confirmed when the report is approved; manual claims need reviewer verification.",
 
@@ -1088,7 +1098,7 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "field.providerPayments": "Amafaranga yishyuwe abatanga serivisi kandi akagenzurwa",
 
-    "field.approvedExpenses": "Amafaranga yemejwe yakoreshejwe mu mafaranga umukozi yakiriye ku bakiriya",
+    "field.approvedExpenses": "Amafaranga yemejwe yishyuwe n’umukozi wa serivisi",
 
     "field.refunds": "Amafaranga yasubijwe abakiriya mu buryo bwemewe",
 
@@ -1346,7 +1356,7 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "statement.7": "Amafaranga yishyuwe abatanga serivisi kandi yagenzuwe (harimo ibiciro umukozi yishyuye n’andi makosora)",
 
-    "statement.8": "Amafaranga yemejwe yakoreshejwe mu mafaranga umukozi yakiriye ku bakiriya",
+    "statement.8": "Amafaranga yemejwe yishyuwe n’umukozi wa serivisi",
 
     "statement.9": "Amafaranga yasubijwe abakiriya mu buryo bwemewe",
 
@@ -1552,6 +1562,16 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "ui.label.paymentSource": "Aho amafaranga yaturutse",
 
+    "ui.label.paidBy": "Yishyuwe na",
+
+    "ui.label.paidByMethod": "Yishyuwe na / uburyo",
+
+    "ui.label.notRecorded": "Ntibyanditswe",
+
+    "ui.payer.agent": "Umukozi wa serivisi",
+
+    "ui.payer.company": "Afritech Bridge",
+
     "ui.label.receipt": "Inyemezabwishyu",
 
     "ui.label.approver": "Uwemeje",
@@ -1612,7 +1632,7 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "ui.label.evidenceHelp": "Amadosiye yemerewe: PDF, PNG, JPG cyangwa WEBP. Ingano ntarengwa ni 10 MB.",
 
-    "ui.label.expenseNote": "Amafaranga yakoreshejwe avuye mu yo abakiriya bishyuye agabanya amafaranga utegerejweho kohereza ari uko yemejwe kandi akabarwa muri raporo.",
+    "ui.label.expenseNote": "Amafaranga yemejwe yishyuwe n’umukozi wa serivisi ni yo gusa agabanya amafaranga utegerejweho kohereza. Amafaranga yishyuwe kandi na Afritech Bridge ntayagabanya.",
 
     "ui.label.costPaymentNote": "Uko umukiriya yishyuye ntibigaragaza uwatanze amafaranga yo kwishyura ikiguzi cya serivisi. Iyo uhisemo ko ari wowe wishyuye ukoresheje amafaranga yawe bwite, ikiguzi cyose gihita gikurwa ku yo utegerejweho kohereza. Icyo gikorwa cyemezwa burundu raporo yemejwe. Ubusabe wanditse ku giti cyawe bugomba kubanza kugenzurwa n’uwasuzumye raporo.",
 

@@ -2,15 +2,22 @@
 
 import { useState } from 'react';
 import { useFetch, todayIso, yearAgoIso } from '@/lib/use-fetch';
-import { api, fmtMoney, fmtDate, can } from '@/lib/api';
+import { api, fmtMoney, fmtDate, can, isSuperAdmin } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { PageHeader, Loading, ErrorAlert, EmptyState, Pagination, Badge, Modal } from '@/components/ui';
 import { Field, TextInput, SelectInput, TextArea, DateRange } from '@/components/form';
+
+function payerLabel(value?: string | null) {
+  if (value === 'agent') return 'Service agent';
+  if (value === 'company') return 'Afritech Bridge';
+  return 'Not recorded';
+}
 
 export default function ExpensesPage() {
   const { user } = useAuth();
   const canApprove = can(user, 'expenses.approve');
   const canCreate = can(user, 'expenses.create');
+  const canCorrectApproved = canApprove && isSuperAdmin(user);
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
   const [start, setStart] = useState(yearAgoIso());
@@ -19,10 +26,13 @@ export default function ExpensesPage() {
   const [open, setOpen] = useState(false);
   const [payments, setPayments] = useState<any[]>([]);
   const [categories] = useState(['internet', 'transport', 'supplies', 'equipment', 'rent', 'utilities', 'office', 'marketing', 'maintenance', 'other']);
-  const [form, setForm] = useState<any>({ amount: '', category: 'supplies', description: '', expense_date: todayIso(), payment_method_id: '', notes: '', receipt: null });
+  const [form, setForm] = useState<any>({ amount: '', category: 'supplies', description: '', expense_date: todayIso(), payment_method_id: '', paid_by: '', notes: '', receipt: null });
   const [busy, setBusy] = useState(false);
   const [error2, setError2] = useState('');
   const [reviewing, setReviewing] = useState<any | null>(null);
+  const [reviewReason, setReviewReason] = useState('');
+  const [reviewPaidBy, setReviewPaidBy] = useState('');
+  const overrideApproved = reviewing?.status === 'approved';
 
   const items = data?.items || [];
 
@@ -32,7 +42,7 @@ export default function ExpensesPage() {
     setError2('');
     const d: any = await api('/api/services/payment-methods').catch(() => ({ payment_methods: [] }));
     setPayments(d.payment_methods || []);
-    setForm({ amount: '', category: 'supplies', description: '', expense_date: todayIso(), payment_method_id: '', notes: '', receipt: null });
+    setForm({ amount: '', category: 'supplies', description: '', expense_date: todayIso(), payment_method_id: '', paid_by: '', notes: '', receipt: null });
   }
 
   function set<K extends keyof typeof form>(key: K, value: any) { setForm((f: any) => ({ ...f, [key]: value })); }
@@ -40,6 +50,10 @@ export default function ExpensesPage() {
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!canCreate) return;
+    if (!form.paid_by) {
+      setError2('Choose who paid this expense.');
+      return;
+    }
     setBusy(true);
     setError2('');
     try {
@@ -48,6 +62,7 @@ export default function ExpensesPage() {
       fd.append('category', form.category);
       fd.append('description', form.description);
       fd.append('expense_date', form.expense_date);
+      fd.append('paid_by', form.paid_by);
       if (form.payment_method_id) fd.append('payment_method_id', String(form.payment_method_id));
       if (form.notes) fd.append('notes', form.notes);
       if (form.receipt) fd.append('receipt', form.receipt);
@@ -61,12 +76,30 @@ export default function ExpensesPage() {
     }
   }
 
+  function openReview(expense: any) {
+    setError2('');
+    setReviewReason('');
+    setReviewPaidBy(expense.paid_by || '');
+    setReviewing(expense);
+  }
+
   async function approve(decision: string) {
     if (!canApprove || !reviewing) return;
+    if (overrideApproved && (!canCorrectApproved || !reviewReason.trim())) {
+      setError2('A reason is required to change an approved expense.');
+      return;
+    }
     setBusy(true);
     setError2('');
     try {
-      await api(`/api/expenses/${reviewing.id}/approve`, { method: 'POST', body: { decision } });
+      await api(`/api/expenses/${reviewing.id}/approve`, {
+        method: 'POST',
+        body: {
+          decision,
+          ...(reviewPaidBy ? { paid_by: reviewPaidBy } : {}),
+          ...(overrideApproved ? { reason: reviewReason.trim() } : {}),
+        },
+      });
       setReviewing(null);
       reload();
     } catch (err: any) {
@@ -119,7 +152,7 @@ export default function ExpensesPage() {
             <div className="table-responsive">
               <table className="table table-hover align-middle mb-0">
                 <thead>
-                  <tr><th>Date</th><th>Category</th><th>Description</th><th>Submitted by</th><th>Method</th><th className="text-end">Amount</th><th>Status</th><th className="text-end">Action</th></tr>
+                  <tr><th>Date</th><th>Category</th><th>Description</th><th>Submitted by</th><th>Paid by / method</th><th className="text-end">Amount</th><th>Status</th><th className="text-end">Action</th></tr>
                 </thead>
                 <tbody>
                   {items.map((x: any) => (
@@ -128,12 +161,17 @@ export default function ExpensesPage() {
                       <td className="text-uppercase small fw-semibold">{x.category}</td>
                       <td style={{ minWidth: 220 }}>{x.description}</td>
                       <td className="small">{x.submitted_by_name || '—'}</td>
-                      <td className="small">{x.payment_method || '—'}</td>
+                      <td className="small">
+                        <div className="fw-semibold">{payerLabel(x.paid_by)}</div>
+                        <div className="text-muted">{x.payment_method || '—'}</div>
+                      </td>
                       <td className="text-end money fw-semibold">{fmtMoney(x.amount)}</td>
                       <td><Badge status={x.status} /></td>
                       <td className="text-end">
-                        {x.status === 'pending' && canApprove ? (
-                          <button className="btn btn-sm btn-outline-primary" onClick={() => setReviewing(x)}>Review</button>
+                        {(x.status === 'pending' || (x.status === 'approved' && canCorrectApproved)) && canApprove ? (
+                          <button className="btn btn-sm btn-outline-primary" onClick={() => openReview(x)}>
+                            {x.status === 'approved' ? 'Correct' : 'Review'}
+                          </button>
                         ) : <span className="text-muted small">—</span>}
                       </td>
                     </tr>
@@ -172,14 +210,23 @@ export default function ExpensesPage() {
           </div>
           <Field label="Description" required><TextInput value={form.description} onChange={(e) => set('description', e.target.value)} required /></Field>
           <div className="row">
-            <div className="col-md-6">
+            <div className="col-md-4">
               <Field label="Expense date"><TextInput type="date" value={form.expense_date} onChange={(e) => set('expense_date', e.target.value)} /></Field>
             </div>
-            <div className="col-md-6">
+            <div className="col-md-4">
               <Field label="Payment method">
                 <SelectInput value={form.payment_method_id} onChange={(e) => set('payment_method_id', e.target.value)}>
                   <option value="">Default</option>
                   {payments.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </SelectInput>
+              </Field>
+            </div>
+            <div className="col-md-4">
+              <Field label="Paid by" required htmlFor="expense-paid-by">
+                <SelectInput id="expense-paid-by" value={form.paid_by} onChange={(e) => set('paid_by', e.target.value)} required>
+                  <option value="">Select who paid</option>
+                  <option value="agent">Service agent</option>
+                  <option value="company">Afritech Bridge</option>
                 </SelectInput>
               </Field>
             </div>
@@ -191,21 +238,52 @@ export default function ExpensesPage() {
         </form>
       </Modal>
 
-      <Modal show={canApprove && !!reviewing} title={`Review expense — ${fmtMoney(reviewing?.amount)}`} onClose={() => setReviewing(null)}
+      <Modal show={canApprove && !!reviewing} title={`${overrideApproved ? 'Correct approved expense' : 'Review expense'} — ${fmtMoney(reviewing?.amount)}`} onClose={() => setReviewing(null)}
         footer={
           <>
             <button className="btn btn-outline-secondary" onClick={() => setReviewing(null)}>Close</button>
-            <button className="btn btn-outline-danger" disabled={busy} onClick={() => approve('rejected')}>Reject</button>
-            <button className="btn btn-success" disabled={busy} onClick={() => approve('approved')}>Approve</button>
-            <button className="btn btn-primary" disabled={busy} onClick={() => approve('paid')}>Approve & mark paid</button>
+            {overrideApproved ? (
+              <>
+                <button className="btn btn-outline-danger" disabled={busy || !reviewReason.trim()} onClick={() => approve('rejected')}>Reject</button>
+                <button className="btn btn-success"
+                  disabled={busy || !reviewReason.trim() || reviewPaidBy === (reviewing?.paid_by || '')}
+                  onClick={() => approve('approved')}>Save payer</button>
+                <button className="btn btn-primary" disabled={busy || !reviewReason.trim()} onClick={() => approve('paid')}>Mark paid</button>
+              </>
+            ) : (
+              <>
+                <button className="btn btn-outline-danger" disabled={busy} onClick={() => approve('rejected')}>Reject</button>
+                <button className="btn btn-success" disabled={busy || !reviewPaidBy} onClick={() => approve('approved')}>Approve</button>
+                <button className="btn btn-primary" disabled={busy || !reviewPaidBy} onClick={() => approve('paid')}>Approve & mark paid</button>
+              </>
+            )}
           </>
         }
       >
+        {error2 && <div className="alert alert-danger py-2 small">{error2}</div>}
         <div className="alert alert-secondary small">
           <strong>{reviewing?.category?.toUpperCase()}</strong> — {reviewing?.description}<br />
           Submitted by {reviewing?.submitted_by_name || '—'} on {fmtDate(reviewing?.created_at)}<br />
+          Paid by {payerLabel(reviewing?.paid_by)}<br />
           Note: {reviewing?.notes || '—'}
         </div>
+        <Field label="Paid by" required htmlFor="expense-review-paid-by">
+          <SelectInput id="expense-review-paid-by" value={reviewPaidBy} onChange={(e) => setReviewPaidBy(e.target.value)}>
+            <option value="">Select who paid</option>
+            <option value="agent">Service agent</option>
+            <option value="company">Afritech Bridge</option>
+          </SelectInput>
+        </Field>
+        {overrideApproved && (
+          <>
+            <div className="alert alert-warning small">
+              This expense is already approved. A super admin can correct its status, but the reason is recorded in the audit trail.
+            </div>
+            <Field label="Reason for changing this approved expense" required htmlFor="expense-override-reason">
+              <TextArea id="expense-override-reason" value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} rows={3} maxLength={500} autoFocus />
+            </Field>
+          </>
+        )}
         {reviewing?.receipt_path && (
           <a href={`/uploads/${reviewing.receipt_path.split('/').pop()}`} target="_blank" rel="noreferrer" className="small"><i className="bi bi-paperclip me-1" />View receipt</a>
         )}

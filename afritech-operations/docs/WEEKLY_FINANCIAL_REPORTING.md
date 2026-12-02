@@ -14,7 +14,7 @@ existing operational records:
 | --- | --- |
 | `ServiceTransaction` + `Payment` | eligible collections, service costs, payment status, commission snapshot |
 | `DailyClosing` | per-day declared cash, status, comments, missing-closing detection |
-| `Expense` | approved/paid, collection-funded expenses only |
+| `Expense` | reviewed expenses explicitly marked as paid by the service agent |
 | `CommissionRule` snapshots on transactions | commission earned (displayed separately) |
 | prior approved `WeeklyReport` | opening outstanding / carry-forward |
 | `WeeklyReportAdjustment` | authorised receipts, provider payments, refunds, outflows, retained commission, outstanding corrections/waivers |
@@ -51,7 +51,7 @@ move the period back to the old Saturday–Friday rule.
 | `allow_override` | `true` | Whether shortage/missing-closing overrides are accepted |
 | `deduct_verified_service_costs` | `true` | Verified agent-funded service costs reduce remittance |
 | `commission_retained` | `false` | Commission reduces cash due only when explicitly configured |
-| `collection_funded_payment_methods` | `cash` | Expense payment methods that reduce remittance |
+| `collection_funded_payment_methods` | `cash` | Legacy fallback for old expense rows that do not yet record a payer |
 | `eligible_transaction_statuses` | `completed` | Transaction statuses that count |
 | `ineligible_transaction_statuses` | see above | Hard exclusions |
 | `shortage_requires_evidence` | `true` | Legacy policy flag kept for compatibility; the guided task accepts an explained shortage without evidence and treats evidence as optional |
@@ -86,7 +86,7 @@ expected remittance
   + eligible customer collections
   + authorised receipts
   - verified service/provider payments
-  - approved collection-funded expenses
+  - approved expenses paid by the service agent
   - authorised refunds
   - other approved cash outflows
   - commission retained (only when configured)
@@ -113,10 +113,15 @@ Important rules:
   input, and no personal claim can deduct them.
   An audited `provider_payment` adjustment remains a separate, explicit way to
   record other provider payments.
-- Only `approved`/`paid` expenses whose payment method is collection-funded are
-  deducted. Each expense is linked once through `WeeklyReportExpense`; the
-  unique constraint `uq_weekly_expense_once` prevents double deduction in
-  another report.
+- Only reviewed (`approved` or `paid`) expenses whose `paid_by` is `agent` are
+  deducted. The payment method records how the agent paid but never decides the
+  deduction: an agent-paid MoMo or bank expense is still reimbursable from the
+  week's cash. Expenses marked `paid_by=company` are paid directly by Afritech
+  Bridge and do not reduce the agent's remittance. Historical rows without a
+  payer keep the former collection-funded payment-method fallback until an
+  administrator records the payer. Each expense is linked once through
+  `WeeklyReportExpense`; the unique constraint `uq_weekly_expense_once`
+  prevents double deduction in another report.
 - `agent_reported_submitted` is the sum of all MoMo/bank/deposit submissions.
   `verified_submitted` counts only transfers a reviewer marked `verified`.
 - `shortage = max(0, expected - verified_submitted)`;
@@ -407,7 +412,7 @@ locked `calculation` used on screen:
 5. Official service costs with customer payment status, cost payer source and personal-cost claim status
 6. Authorized receipts during the week
 7. Verified agent-funded service/provider payments (verified personal claims only)
-8. Approved collection-funded expenses
+8. Approved agent-paid expenses
 9. Authorized refunds
 10. Other approved cash outflows
 11. Commission retained (only if configured)

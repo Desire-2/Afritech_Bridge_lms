@@ -573,8 +573,10 @@ class WeeklyReportService:
                 missing.append(day.isoformat())
             day += timedelta(days=1)
 
-        # Expenses: only approved/paid expenses funded from collections and
-        # linked to at most one weekly report.
+        # Expenses: only approved expenses the service agent paid reduce the
+        # amount she must submit. Afritech Bridge-paid expenses are already
+        # settled by the company and must not reduce the agent's remittance.
+        # Legacy rows without a payer keep the old collection-funded rule.
         expense_rows = []
         expense_total = Decimal('0')
         user = User.query.get(report.employee.user_id) if report.employee and report.employee.user_id else None
@@ -588,7 +590,15 @@ class WeeklyReportService:
             funded_codes = set(policy['collection_funded_payment_methods'])
             for exp in candidates:
                 method_code = exp.payment_method.code if exp.payment_method else None
-                if funded_codes and method_code not in funded_codes:
+                if exp.paid_by in ('agent', 'company'):
+                    # Both approved and paid rows have been reviewed; the payer,
+                    # not the status or payment method, decides the deduction.
+                    deductible = exp.paid_by == 'agent'
+                else:
+                    # Historical rows: preserve the previous payment-method rule
+                    # until an administrator records the real payer.
+                    deductible = (not funded_codes or method_code in funded_codes)
+                if not deductible:
                     continue
                 linked = WeeklyReportExpense.query.filter_by(expense_id=exp.id).first()
                 if linked and linked.report_id != report.id:
@@ -600,6 +610,7 @@ class WeeklyReportService:
                     'category': exp.category,
                     'description': exp.description,
                     'amount': _str(exp.amount),
+                    'paid_by': exp.paid_by,
                     'payment_source': method_code,
                     'payment_status': exp.status,
                     'receipt_path': exp.receipt_path,

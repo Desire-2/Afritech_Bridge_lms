@@ -891,7 +891,7 @@ export default function ReportDashboard({ reportId, policy, reviewMode = false, 
                   <th>{t('ui.label.category')}</th>
                   <th>{t('ui.label.description')}</th>
                   <th className="text-end">{t('field.amount')}</th>
-                  <th>{t('ui.label.paymentSource')}</th>
+                  <th>{t('ui.label.paidByMethod')}</th>
                   <th>{t('ui.label.receipt')}</th>
                   <th>{t('field.status')}</th>
                   <th>{t('ui.label.approver')}</th>
@@ -905,7 +905,10 @@ export default function ReportDashboard({ reportId, policy, reviewMode = false, 
                     <td className="small">{row.category || '—'}</td>
                     <td className="small">{row.description || '—'}</td>
                     <td className="text-end small">{fmtMoney(row.amount)}</td>
-                    <td className="small">{row.payment_source || '—'}</td>
+                    <td className="small">
+                      {row.paid_by ? t(`ui.payer.${row.paid_by}`) : t('ui.label.notRecorded')}
+                      {' · '}{row.payment_source || '—'}
+                    </td>
                     <td className="small">
                       {row.receipt_path
                         ? <a href={row.receipt_path.startsWith('/') ? row.receipt_path : `/${row.receipt_path}`}

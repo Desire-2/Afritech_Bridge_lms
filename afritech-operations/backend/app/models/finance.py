@@ -4,6 +4,10 @@ from .user import TimestampMixin, utcnow
 
 TRANSACTION_STATUSES = ['created', 'processing', 'completed', 'cancelled', 'failed', 'refunded']
 
+# Who actually paid an operating expense. Company-paid expenses never reduce
+# the agent's expected remittance; approved agent-paid expenses do.
+EXPENSE_PAYERS = ('agent', 'company')
+
 
 class TransactionSeries(db.Model):
     __tablename__ = 'transaction_series'
@@ -253,6 +257,9 @@ class Expense(TimestampMixin, db.Model):
     approved_by = db.Column(db.Integer, db.ForeignKey('users.id'))
     approved_at = db.Column(db.DateTime(timezone=True))
     status = db.Column(db.String(16), default='pending', nullable=False)  # pending | approved | rejected | paid | cancelled
+    # agent | company. Null stays possible for legacy rows; the weekly service
+    # then falls back to the old collection-funded payment-method rule.
+    paid_by = db.Column(db.String(16), index=True)
     receipt_path = db.Column(db.String(255))
     notes = db.Column(db.String(500))
     branch_id = db.Column(db.Integer, db.ForeignKey('branches.id'))
@@ -275,7 +282,9 @@ class Expense(TimestampMixin, db.Model):
             'approved_by': self.approved_by,
             'approved_at': self.approved_at.isoformat() if self.approved_at else None,
             'status': self.status,
+            'paid_by': self.paid_by,
             'receipt_path': self.receipt_path,
+            'notes': self.notes,
             'branch_id': self.branch_id,
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }
