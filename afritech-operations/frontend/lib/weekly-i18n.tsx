@@ -642,7 +642,7 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "ui.label.evidenceHelp": "PDF, PNG, JPG or WEBP, up to 10 MB.",
 
-    "ui.label.expenseNote": "Only approved expenses paid by the service agent reduce expected remittance. Expenses paid directly by Afritech Bridge do not.",
+    "ui.label.expenseNote": "Only reviewed (approved or paid) expenses dated inside this report week and paid by the service agent reduce expected remittance. Expenses paid directly by Afritech Bridge do not.",
 
     "ui.label.costPaymentNote": "Customer payment status never proves who funded an official cost. A guided own-funds answer reduces expected remittance immediately and is confirmed when the report is approved; manual claims need reviewer verification.",
 
@@ -1632,7 +1632,7 @@ const LABELS: Record<WeeklyLang, Record<string, string>> = {
 
     "ui.label.evidenceHelp": "Amadosiye yemerewe: PDF, PNG, JPG cyangwa WEBP. Ingano ntarengwa ni 10 MB.",
 
-    "ui.label.expenseNote": "Amafaranga yemejwe yishyuwe n’umukozi wa serivisi ni yo gusa agabanya amafaranga utegerejweho kohereza. Amafaranga yishyuwe kandi na Afritech Bridge ntayagabanya.",
+    "ui.label.expenseNote": "Amafaranga yemejwe (yemejwe cyangwa yishyuwe) ari mu cyumweru cy’iyi raporo kandi yishyuwe n’umukozi wa serivisi ni yo gusa agabanya amafaranga utegerejweho kohereza. Amafaranga yishyuwe na Afritech Bridge ntayagabanya.",
 
     "ui.label.costPaymentNote": "Uko umukiriya yishyuye ntibigaragaza uwatanze amafaranga yo kwishyura ikiguzi cya serivisi. Iyo uhisemo ko ari wowe wishyuye ukoresheje amafaranga yawe bwite, ikiguzi cyose gihita gikurwa ku yo utegerejweho kohereza. Icyo gikorwa cyemezwa burundu raporo yemejwe. Ubusabe wanditse ku giti cyawe bugomba kubanza kugenzurwa n’uwasuzumye raporo.",
 

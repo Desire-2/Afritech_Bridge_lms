@@ -123,7 +123,11 @@ Important rules:
   `correction_requested` is not reviewed and contributes nothing until its
   original submitter resubmits it and it is approved or paid. Each expense is
   linked once through `WeeklyReportExpense`; the unique constraint
-  `uq_weekly_expense_once` prevents double deduction in another report.
+  `uq_weekly_expense_once` prevents double deduction in another report. A
+  report returned for correction re-reads reviewed expenses for its preview, so
+  an expense approved during the correction cycle appears in the expenses list
+  and reduces expected remittance before the agent resubmits. Submitted,
+  under-review, approved and rejected reports keep their frozen snapshot.
 - `agent_reported_submitted` is the sum of all MoMo/bank/deposit submissions.
   `verified_submitted` counts only transfers a reviewer marked `verified`.
 - `shortage = max(0, expected - verified_submitted)`;

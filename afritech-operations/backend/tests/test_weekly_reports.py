@@ -525,6 +525,55 @@ class TestCalculation:
             'WKE-legacy-cash'}
         assert {row['paid_by'] for row in calc['expenses']} == {'agent', None}
 
+    def test_returned_report_previews_new_reviewed_expenses(self, client, admin_hdr,
+                                                            agent_hdr, accountant_hdr):
+        emp = _agent()
+        week = _future_week()
+        day = week + timedelta(days=2)
+        _txn(emp, day, price=1000, cost=400)
+        db.session.commit()
+
+        report = _generate(client, admin_hdr, emp, week)
+        assert _submit(client, agent_hdr, report.id).status_code == 200
+        response = _review(client, accountant_hdr, report.id, 'request_correction',
+                           reason='The expense was missing')
+        assert response.status_code == 200, response.get_data(as_text=True)
+
+        expense = _expense(day, amount=250, status='approved', paid_by='agent',
+                           description='WKE-returned-preview')
+        _expense(day, amount=400, status='approved', paid_by='company',
+                 description='WKE-returned-company')
+        _expense(day, amount=50, status='pending', paid_by='agent',
+                 description='WKE-returned-pending')
+        db.session.commit()
+
+        detail = _detail(client, accountant_hdr, report.id)
+        calc = detail['calculation']
+        assert [row['id'] for row in calc['expenses']] == [expense.id]
+        assert calc['components']['eligible_expense_total'] == '250.00'
+        assert calc['components']['expected_remittance'] == '750.00'
+        assert detail['expected_remittance'] == 750.0
+        rows = client.get(f'/api/weekly-reports/{report.id}/expenses',
+                          headers=accountant_hdr)
+        assert rows.status_code == 200, rows.get_data(as_text=True)
+        assert [row['id'] for row in rows.get_json()['items']] == [expense.id]
+
+        resubmitted = _submit(client, agent_hdr, report.id)
+        assert resubmitted.status_code == 200, resubmitted.get_data(as_text=True)
+        body = resubmitted.get_json()['report']
+        assert body['status'] == 'submitted'
+        assert [row['id'] for row in body['calculation']['expenses']] == [expense.id]
+        assert body['calculation']['components']['expected_remittance'] == '750.00'
+        assert WeeklyReportExpense.query.filter_by(
+            report_id=report.id, expense_id=expense.id).count() == 1
+
+        _expense(day, amount=100, status='approved', paid_by='agent',
+                 description='WKE-after-resubmission')
+        db.session.commit()
+        frozen = _detail(client, accountant_hdr, report.id)
+        assert [row['id'] for row in frozen['calculation']['expenses']] == [expense.id]
+        assert frozen['calculation']['components']['expected_remittance'] == '750.00'
+
     def test_expense_linked_to_one_report_only(self, client, admin_hdr):
         emp = _agent()
         week = _future_week()

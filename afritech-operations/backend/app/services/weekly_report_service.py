@@ -451,6 +451,59 @@ class WeeklyReportService:
             return Decimal('0')
         return max(Decimal('0'), _dec(claim.amount))
 
+    def _reviewed_expense_rows(self, report):
+        """Return reviewed expenses that reduce this report's remittance.
+
+        Shared by live drafts and the returned-for-correction preview so the
+        visible expense list and expected amount cannot disagree before the
+        agent resubmits.
+        """
+        policy = get_policy()
+        expense_rows = []
+        expense_total = Decimal('0')
+        user = User.query.get(report.employee.user_id) if report.employee and report.employee.user_id else None
+        if not user:
+            return expense_rows, expense_total
+
+        candidates = (Expense.query
+                      .filter(Expense.submitted_by == user.id,
+                              Expense.expense_date >= report.week_start,
+                              Expense.expense_date <= report.week_end,
+                              Expense.status.in_(['approved', 'paid']))
+                      .all())
+        funded_codes = set(policy['collection_funded_payment_methods'])
+        for exp in candidates:
+            method_code = exp.payment_method.code if exp.payment_method else None
+            if exp.paid_by in ('agent', 'company'):
+                # Both approved and paid rows have been reviewed; the payer,
+                # not the status or payment method, decides the deduction.
+                deductible = exp.paid_by == 'agent'
+            else:
+                # Historical rows: preserve the previous payment-method rule
+                # until an administrator records the real payer.
+                deductible = (not funded_codes or method_code in funded_codes)
+            if not deductible:
+                continue
+            linked = WeeklyReportExpense.query.filter_by(expense_id=exp.id).first()
+            if linked and linked.report_id != report.id:
+                continue  # never deduct the same expense twice
+            expense_total += _dec(exp.amount)
+            expense_rows.append({
+                'id': exp.id,
+                'date': exp.expense_date.isoformat(),
+                'category': exp.category,
+                'description': exp.description,
+                'amount': _str(exp.amount),
+                'paid_by': exp.paid_by,
+                'payment_source': method_code,
+                'payment_status': exp.status,
+                'receipt_path': exp.receipt_path,
+                'notes': exp.notes,
+                'approved_by': exp.approved_by,
+                'approver_name': (exp.approver.email if exp.approver else None),
+            })
+        return expense_rows, expense_total
+
     def build_calculation(self, report):
         """Recompute from source records only. Never called on locked reports."""
         policy = get_policy()
@@ -578,47 +631,7 @@ class WeeklyReportService:
         # are already settled by the company and must not reduce the agent's
         # remittance. Legacy rows without a payer keep the old collection-funded
         # rule.
-        expense_rows = []
-        expense_total = Decimal('0')
-        user = User.query.get(report.employee.user_id) if report.employee and report.employee.user_id else None
-        if user:
-            candidates = (Expense.query
-                          .filter(Expense.submitted_by == user.id,
-                                  Expense.expense_date >= report.week_start,
-                                  Expense.expense_date <= report.week_end,
-                                  Expense.status.in_(['approved', 'paid']))
-                          .all())
-            funded_codes = set(policy['collection_funded_payment_methods'])
-            for exp in candidates:
-                method_code = exp.payment_method.code if exp.payment_method else None
-                if exp.paid_by in ('agent', 'company'):
-                    # Both approved and paid rows have been reviewed; the payer,
-                    # not the status or payment method, decides the deduction.
-                    deductible = exp.paid_by == 'agent'
-                else:
-                    # Historical rows: preserve the previous payment-method rule
-                    # until an administrator records the real payer.
-                    deductible = (not funded_codes or method_code in funded_codes)
-                if not deductible:
-                    continue
-                linked = WeeklyReportExpense.query.filter_by(expense_id=exp.id).first()
-                if linked and linked.report_id != report.id:
-                    continue  # never deduct the same expense twice
-                expense_total += _dec(exp.amount)
-                expense_rows.append({
-                    'id': exp.id,
-                    'date': exp.expense_date.isoformat(),
-                    'category': exp.category,
-                    'description': exp.description,
-                    'amount': _str(exp.amount),
-                    'paid_by': exp.paid_by,
-                    'payment_source': method_code,
-                    'payment_status': exp.status,
-                    'receipt_path': exp.receipt_path,
-                    'notes': exp.notes,
-                    'approved_by': exp.approved_by,
-                    'approver_name': (exp.approver.email if exp.approver else None),
-                })
+        expense_rows, expense_total = self._reviewed_expense_rows(report)
 
         momo_rows = [
             {
@@ -1073,6 +1086,15 @@ class WeeklyReportService:
                 base_expected = _dec(c['base_expected_remittance'])
             pre_cost_expected = base_expected + _dec(c.get('verified_service_costs'))
         pre_cost_expected = _dec(pre_cost_expected)
+        if report.status == 'returned_for_correction':
+            # Returning a report opens a correction cycle. Re-read reviewed
+            # expenses so a newly approved agent-paid expense is visible and
+            # reduces expected remittance before the agent resubmits. Submitted,
+            # approved and rejected reports keep their frozen snapshot.
+            expense_rows, live_expenses = self._reviewed_expense_rows(report)
+            payload['expenses'] = expense_rows
+            pre_cost_expected += base_expenses - live_expenses
+            base_expenses = live_expenses
         verified_costs = (verified_cost_amount
                           if policy.get('deduct_verified_service_costs', True)
                           else Decimal('0'))
