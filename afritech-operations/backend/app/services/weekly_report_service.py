@@ -573,10 +573,11 @@ class WeeklyReportService:
                 missing.append(day.isoformat())
             day += timedelta(days=1)
 
-        # Expenses: only approved expenses the service agent paid reduce the
-        # amount she must submit. Afritech Bridge-paid expenses are already
-        # settled by the company and must not reduce the agent's remittance.
-        # Legacy rows without a payer keep the old collection-funded rule.
+        # Expenses: only reviewed (approved/paid) expenses the service agent
+        # paid reduce the amount she must submit. Afritech Bridge-paid expenses
+        # are already settled by the company and must not reduce the agent's
+        # remittance. Legacy rows without a payer keep the old collection-funded
+        # rule.
         expense_rows = []
         expense_total = Decimal('0')
         user = User.query.get(report.employee.user_id) if report.employee and report.employee.user_id else None

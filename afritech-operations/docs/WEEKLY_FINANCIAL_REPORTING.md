@@ -86,7 +86,7 @@ expected remittance
   + eligible customer collections
   + authorised receipts
   - verified service/provider payments
-  - approved expenses paid by the service agent
+  - reviewed expenses paid by the service agent
   - authorised refunds
   - other approved cash outflows
   - commission retained (only when configured)

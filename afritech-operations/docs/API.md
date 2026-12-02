@@ -133,13 +133,14 @@ belong to a branch. Every employee carries its own branch and department IDs.
 | PUT | `/payroll/items/{id}` | bonus/deduction/advance/adjustment → net recompute |
 | GET | `/reports/cash-reconciliation` | |
 
-Expense create accepts `paid_by=agent|company`; the payer decides whether an
-approved expense reduces the agent's weekly remittance. `POST
-/expenses/{id}/approve` accepts `{decision, notes?, paid_by?}`. Approved expenses
-remain terminal for managers/accountants; an `is_super_admin` may change one to
-`rejected`/`paid` (or change only its payer) with a required `reason`. The
-override is audited as `expense_super_admin_status_override`, and validation
-errors include `code` + `field` (`paid_by`, `reason` or `decision`).
+Expense create accepts `paid_by=agent|company`; the payer decides whether a
+reviewed expense reduces the agent's weekly remittance. `POST
+/expenses/{id}/approve` accepts `{decision, notes?, paid_by?}`. Reviewed expenses
+(`approved` or `paid`) remain terminal for managers/accountants; an
+`is_super_admin` may change one to another status (or change only its payer) with
+a required `reason`. The override is audited as
+`expense_super_admin_status_override`, and validation errors include `code` +
+`field` (`paid_by`, `reason` or `decision`).
 
 ## Weekly service-agent financial report
 

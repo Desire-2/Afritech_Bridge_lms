@@ -132,11 +132,12 @@ def approve_expense(expense_id):
         return json_error('Expense not found', 404)
 
     user = current_user()
-    # Approval is terminal for reviewers. A super admin may correct a mistake,
-    # but the reason is mandatory and the override is audited separately.
+    # Approved/paid are terminal for reviewers. A super admin may correct a
+    # mistake in either reviewed state, but the reason is mandatory and the
+    # override is audited separately.
     is_admin = bool(getattr(user, 'is_super_admin', False)) or \
         'super_admin' in (getattr(user, 'role_codes', None) or [])
-    admin_override = exp.status == 'approved' and is_admin
+    admin_override = exp.status in ('approved', 'paid') and is_admin
     if exp.status not in ('pending', 'rejected') and not admin_override:
         return json_error('Expense already processed', 400,
                           code='expense.already_processed', field='status')
@@ -165,7 +166,7 @@ def approve_expense(expense_id):
             return json_error('Reason must be 500 characters or fewer', 400,
                               code='expense.invalid_reason', field='reason')
     if admin_override and not reason:
-        return json_error('A reason is required to change an approved expense', 400,
+        return json_error('A reason is required to change an approved or paid expense', 400,
                           code='expense.reason_required', field='reason')
 
     prev = exp.to_dict()

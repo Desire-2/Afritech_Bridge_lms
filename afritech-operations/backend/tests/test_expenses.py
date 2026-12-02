@@ -83,6 +83,43 @@ class TestSuperAdminExpenseOverride:
         body = r.get_json()['expense']
         assert body['status'] == 'rejected'
 
+    def test_admin_can_reopen_a_paid_expense(self, client, agent_hdr,
+                                             manager_hdr, admin_hdr):
+        expense = _create_expense(client, agent_hdr)
+        assert _approve(client, manager_hdr, expense['id'],
+                        decision='paid').status_code == 200
+
+        r = _approve(client, admin_hdr, expense['id'], decision='approved',
+                     reason='The paid marker was recorded by mistake')
+        assert r.status_code == 200, r.get_data(as_text=True)
+        body = r.get_json()['expense']
+        assert body['status'] == 'approved'
+
+    def test_admin_can_correct_the_payer_on_a_paid_expense(
+            self, client, agent_hdr, manager_hdr, admin_hdr):
+        expense = _create_expense(client, agent_hdr, paid_by='agent')
+        assert _approve(client, manager_hdr, expense['id'],
+                        decision='paid').status_code == 200
+
+        r = _approve(client, admin_hdr, expense['id'], decision='paid',
+                     paid_by='company',
+                     reason='Afritech Bridge paid this supplier directly')
+        assert r.status_code == 200, r.get_data(as_text=True)
+        body = r.get_json()['expense']
+        assert body['status'] == 'paid'
+        assert body['paid_by'] == 'company'
+
+    def test_manager_cannot_change_a_paid_expense(self, client, agent_hdr,
+                                                  manager_hdr):
+        expense = _create_expense(client, agent_hdr)
+        assert _approve(client, manager_hdr, expense['id'],
+                        decision='paid').status_code == 200
+
+        r = _approve(client, manager_hdr, expense['id'], decision='approved',
+                     reason='Trying to reopen it')
+        assert r.status_code == 400
+        assert r.get_json()['code'] == 'expense.already_processed'
+
     def test_admin_override_requires_a_reason(self, client, agent_hdr,
                                               manager_hdr, admin_hdr):
         expense = _create_expense(client, agent_hdr)

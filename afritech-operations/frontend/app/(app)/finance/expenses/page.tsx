@@ -17,7 +17,7 @@ export default function ExpensesPage() {
   const { user } = useAuth();
   const canApprove = can(user, 'expenses.approve');
   const canCreate = can(user, 'expenses.create');
-  const canCorrectApproved = canApprove && isSuperAdmin(user);
+  const canCorrectReviewed = canApprove && isSuperAdmin(user);
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
   const [start, setStart] = useState(yearAgoIso());
@@ -32,7 +32,7 @@ export default function ExpensesPage() {
   const [reviewing, setReviewing] = useState<any | null>(null);
   const [reviewReason, setReviewReason] = useState('');
   const [reviewPaidBy, setReviewPaidBy] = useState('');
-  const overrideApproved = reviewing?.status === 'approved';
+  const overrideReviewed = reviewing?.status === 'approved' || reviewing?.status === 'paid';
 
   const items = data?.items || [];
 
@@ -85,8 +85,8 @@ export default function ExpensesPage() {
 
   async function approve(decision: string) {
     if (!canApprove || !reviewing) return;
-    if (overrideApproved && (!canCorrectApproved || !reviewReason.trim())) {
-      setError2('A reason is required to change an approved expense.');
+    if (overrideReviewed && (!canCorrectReviewed || !reviewReason.trim())) {
+      setError2('A reason is required to change an approved or paid expense.');
       return;
     }
     setBusy(true);
@@ -97,7 +97,7 @@ export default function ExpensesPage() {
         body: {
           decision,
           ...(reviewPaidBy ? { paid_by: reviewPaidBy } : {}),
-          ...(overrideApproved ? { reason: reviewReason.trim() } : {}),
+          ...(overrideReviewed ? { reason: reviewReason.trim() } : {}),
         },
       });
       setReviewing(null);
@@ -168,9 +168,9 @@ export default function ExpensesPage() {
                       <td className="text-end money fw-semibold">{fmtMoney(x.amount)}</td>
                       <td><Badge status={x.status} /></td>
                       <td className="text-end">
-                        {(x.status === 'pending' || (x.status === 'approved' && canCorrectApproved)) && canApprove ? (
+                        {(x.status === 'pending' || ((x.status === 'approved' || x.status === 'paid') && canCorrectReviewed)) && canApprove ? (
                           <button className="btn btn-sm btn-outline-primary" onClick={() => openReview(x)}>
-                            {x.status === 'approved' ? 'Correct' : 'Review'}
+                            {x.status === 'pending' ? 'Review' : 'Correct'}
                           </button>
                         ) : <span className="text-muted small">—</span>}
                       </td>
@@ -238,17 +238,21 @@ export default function ExpensesPage() {
         </form>
       </Modal>
 
-      <Modal show={canApprove && !!reviewing} title={`${overrideApproved ? 'Correct approved expense' : 'Review expense'} — ${fmtMoney(reviewing?.amount)}`} onClose={() => setReviewing(null)}
+      <Modal show={canApprove && !!reviewing} title={`${overrideReviewed ? 'Correct reviewed expense' : 'Review expense'} — ${fmtMoney(reviewing?.amount)}`} onClose={() => setReviewing(null)}
         footer={
           <>
             <button className="btn btn-outline-secondary" onClick={() => setReviewing(null)}>Close</button>
-            {overrideApproved ? (
+            {overrideReviewed ? (
               <>
                 <button className="btn btn-outline-danger" disabled={busy || !reviewReason.trim()} onClick={() => approve('rejected')}>Reject</button>
                 <button className="btn btn-success"
                   disabled={busy || !reviewReason.trim() || reviewPaidBy === (reviewing?.paid_by || '')}
-                  onClick={() => approve('approved')}>Save payer</button>
-                <button className="btn btn-primary" disabled={busy || !reviewReason.trim()} onClick={() => approve('paid')}>Mark paid</button>
+                  onClick={() => approve(reviewing?.status === 'paid' ? 'paid' : 'approved')}>Save payer</button>
+                {reviewing?.status === 'paid' ? (
+                  <button className="btn btn-primary" disabled={busy || !reviewReason.trim()} onClick={() => approve('approved')}>Mark approved</button>
+                ) : (
+                  <button className="btn btn-primary" disabled={busy || !reviewReason.trim()} onClick={() => approve('paid')}>Mark paid</button>
+                )}
               </>
             ) : (
               <>
@@ -274,12 +278,12 @@ export default function ExpensesPage() {
             <option value="company">Afritech Bridge</option>
           </SelectInput>
         </Field>
-        {overrideApproved && (
+        {overrideReviewed && (
           <>
             <div className="alert alert-warning small">
-              This expense is already approved. A super admin can correct its status, but the reason is recorded in the audit trail.
+              This expense is already approved or paid. A super admin can correct its status, but the reason is recorded in the audit trail.
             </div>
-            <Field label="Reason for changing this approved expense" required htmlFor="expense-override-reason">
+            <Field label="Reason for changing this expense" required htmlFor="expense-override-reason">
               <TextArea id="expense-override-reason" value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} rows={3} maxLength={500} autoFocus />
             </Field>
           </>
