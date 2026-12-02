@@ -124,7 +124,7 @@ belong to a branch. Every employee carries its own branch and department IDs.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET/POST | `/expenses` · `GET /expenses/{id}` · `POST /expenses/{id}/approve` | |
+| GET/POST | `/expenses` · `GET /expenses/{id}` · PUT/PATCH `/expenses/{id}` · `POST /expenses/{id}/approve` | |
 | GET/POST | `/commissions/rules` · PUT `/commissions/rules/{id}` | scope `employee/service/default` |
 | GET | `/commissions/effective?service_id=&employee_id=` | resolved rate + source |
 | GET | `/commissions/default` | app default |
@@ -135,10 +135,17 @@ belong to a branch. Every employee carries its own branch and department IDs.
 
 Expense create accepts `paid_by=agent|company`; the payer decides whether a
 reviewed expense reduces the agent's weekly remittance. `POST
-/expenses/{id}/approve` accepts `{decision, notes?, paid_by?}`. Reviewed expenses
-(`approved` or `paid`) remain terminal for managers/accountants; an
-`is_super_admin` may change one to another status (or change only its payer) with
-a required `reason`. The override is audited as
+/expenses/{id}/approve` accepts `{decision, notes?, paid_by?, reason?}` where
+`decision` is `approved`, `paid`, `rejected` or `correction_requested`. A
+modification request requires a `reason`, reopens the expense for its original
+submitter and is never a financial approval. PUT/PATCH `/expenses/{id}` accepts
+the same submitter-editable fields and is restricted to the original submitter
+while the status is `pending` or `correction_requested`; resubmitting a requested
+expense returns it to `pending` and keeps the reviewer's request visible.
+
+Reviewed expenses (`approved` or `paid`) remain terminal for
+managers/accountants; an `is_super_admin` may change one to another status (or
+change only its payer) with a required `reason`. The override is audited as
 `expense_super_admin_status_override`, and validation errors include `code` +
 `field` (`paid_by`, `reason` or `decision`).
 

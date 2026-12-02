@@ -7,6 +7,10 @@ TRANSACTION_STATUSES = ['created', 'processing', 'completed', 'cancelled', 'fail
 # Who actually paid an operating expense. Company-paid expenses never reduce
 # the agent's expected remittance; approved agent-paid expenses do.
 EXPENSE_PAYERS = ('agent', 'company')
+EXPENSE_STATUSES = (
+    'pending', 'correction_requested', 'approved', 'paid', 'rejected', 'cancelled',
+)
+EXPENSE_EDITABLE_STATUSES = ('pending', 'correction_requested')
 
 
 class TransactionSeries(db.Model):
@@ -256,12 +260,15 @@ class Expense(TimestampMixin, db.Model):
     submitted_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     approved_by = db.Column(db.Integer, db.ForeignKey('users.id'))
     approved_at = db.Column(db.DateTime(timezone=True))
-    status = db.Column(db.String(16), default='pending', nullable=False)  # pending | approved | rejected | paid | cancelled
+    status = db.Column(db.String(32), default='pending', nullable=False)  # see EXPENSE_STATUSES
     # agent | company. Null stays possible for legacy rows; the weekly service
     # then falls back to the old collection-funded payment-method rule.
     paid_by = db.Column(db.String(16), index=True)
     receipt_path = db.Column(db.String(255))
     notes = db.Column(db.String(500))
+    # Separate from the submitter's notes so editing an expense can never erase
+    # the reviewer's modification request.
+    correction_note = db.Column(db.String(500))
     branch_id = db.Column(db.Integer, db.ForeignKey('branches.id'))
 
     submitter = db.relationship('User', foreign_keys=[submitted_by])
@@ -285,6 +292,7 @@ class Expense(TimestampMixin, db.Model):
             'paid_by': self.paid_by,
             'receipt_path': self.receipt_path,
             'notes': self.notes,
+            'correction_note': self.correction_note,
             'branch_id': self.branch_id,
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }

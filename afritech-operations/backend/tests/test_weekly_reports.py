@@ -509,6 +509,8 @@ class TestCalculation:
                  description='WKE-company-paid')
         _expense(day, amount=75, status='pending', code='cash', paid_by='agent',
                  description='WKE-agent-pending')
+        _expense(day, amount=999, status='correction_requested', code='cash',
+                 paid_by='agent', description='WKE-agent-correction')
         # Rows created before the payer column keep the old explicit fallback.
         _expense(day, amount=100, status='approved', code='cash',
                  description='WKE-legacy-cash')

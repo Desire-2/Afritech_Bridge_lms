@@ -119,9 +119,11 @@ Important rules:
   week's cash. Expenses marked `paid_by=company` are paid directly by Afritech
   Bridge and do not reduce the agent's remittance. Historical rows without a
   payer keep the former collection-funded payment-method fallback until an
-  administrator records the payer. Each expense is linked once through
-  `WeeklyReportExpense`; the unique constraint `uq_weekly_expense_once`
-  prevents double deduction in another report.
+  administrator records the payer. An expense returned with
+  `correction_requested` is not reviewed and contributes nothing until its
+  original submitter resubmits it and it is approved or paid. Each expense is
+  linked once through `WeeklyReportExpense`; the unique constraint
+  `uq_weekly_expense_once` prevents double deduction in another report.
 - `agent_reported_submitted` is the sum of all MoMo/bank/deposit submissions.
   `verified_submitted` counts only transfers a reviewer marked `verified`.
 - `shortage = max(0, expected - verified_submitted)`;

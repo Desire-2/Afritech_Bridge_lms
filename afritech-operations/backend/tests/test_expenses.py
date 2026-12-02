@@ -173,3 +173,119 @@ class TestSuperAdminExpenseOverride:
         body = r.get_json()
         assert body['code'] == 'expense.invalid_payer'
         assert body['field'] == 'paid_by'
+
+
+class TestExpenseModificationRequests:
+    def test_manager_can_request_a_modification_with_a_reason(
+            self, client, agent_hdr, manager_hdr):
+        from app.models import AuditLog
+
+        expense = _create_expense(client, agent_hdr)
+        r = _approve(client, manager_hdr, expense['id'],
+                     decision='correction_requested',
+                     reason='Attach the receipt and correct the amount')
+        assert r.status_code == 200, r.get_data(as_text=True)
+        body = r.get_json()['expense']
+        assert body['status'] == 'correction_requested'
+        assert body['correction_note'] == 'Attach the receipt and correct the amount'
+        assert 'Attach the receipt' in (body['notes'] or '')
+
+        log = AuditLog.query.filter_by(
+            action='expense_correction_requested', entity='expense',
+            entity_id=str(expense['id'])).first()
+        assert log is not None
+        assert log.reason == 'Attach the receipt and correct the amount'
+
+    def test_modification_request_requires_a_reason(
+            self, client, agent_hdr, manager_hdr):
+        expense = _create_expense(client, agent_hdr)
+        r = _approve(client, manager_hdr, expense['id'],
+                     decision='correction_requested')
+        assert r.status_code == 400
+        body = r.get_json()
+        assert body['code'] == 'expense.reason_required'
+        assert body['field'] == 'reason'
+        assert client.get(f"/api/expenses/{expense['id']}",
+                          headers=manager_hdr).get_json()['expense']['status'] == 'pending'
+
+    def test_submitter_can_edit_and_resubmit_after_a_request(
+            self, client, agent_hdr, manager_hdr):
+        from app.models import AuditLog
+
+        expense = _create_expense(client, agent_hdr)
+        assert _approve(client, manager_hdr, expense['id'],
+                        decision='correction_requested',
+                        reason='Please correct the amount').status_code == 200
+
+        r = client.put(f"/api/expenses/{expense['id']}", headers=agent_hdr, json={
+            'amount': 15000,
+            'category': 'transport',
+            'description': 'Corrected transport cost',
+            'expense_date': date.today().isoformat(),
+            'paid_by': 'company',
+            'notes': 'Updated after review',
+        })
+        assert r.status_code == 200, r.get_data(as_text=True)
+        body = r.get_json()['expense']
+        assert body['status'] == 'pending'
+        assert body['amount'] == 15000
+        assert body['category'] == 'transport'
+        assert body['description'] == 'Corrected transport cost'
+        assert body['paid_by'] == 'company'
+        assert body['correction_note'] == 'Please correct the amount'
+        assert body['approved_by'] is None
+        assert 'resubmitted' in r.get_json()['message'].lower()
+
+        assert AuditLog.query.filter_by(
+            action='expense_resubmitted', entity='expense',
+            entity_id=str(expense['id'])).first() is not None
+
+    def test_only_the_submitter_can_edit(self, client, agent_hdr, admin_hdr):
+        expense = _create_expense(client, agent_hdr)
+        assert _approve(client, admin_hdr, expense['id'],
+                        decision='correction_requested',
+                        reason='Please correct the amount').status_code == 200
+
+        r = client.put(f"/api/expenses/{expense['id']}", headers=admin_hdr, json={
+            'amount': 999, 'category': 'supplies', 'description': 'Not mine',
+            'expense_date': date.today().isoformat(), 'paid_by': 'agent',
+        })
+        assert r.status_code == 403
+        body = r.get_json()
+        assert body['code'] == 'expense.not_submitter'
+        assert body['field'] == 'submitted_by'
+
+    def test_approved_and_paid_expenses_stay_locked_to_submitter(
+            self, client, agent_hdr, manager_hdr):
+        for decision in ('approved', 'paid'):
+            expense = _create_expense(client, agent_hdr)
+            assert _approve(client, manager_hdr, expense['id'],
+                            decision=decision).status_code == 200
+
+            r = client.put(f"/api/expenses/{expense['id']}", headers=agent_hdr, json={
+                'amount': 999, 'category': 'supplies', 'description': 'Too late',
+                'expense_date': date.today().isoformat(), 'paid_by': 'agent',
+            })
+            assert r.status_code == 400
+            body = r.get_json()
+            assert body['code'] == 'expense.not_editable'
+            assert body['field'] == 'status'
+
+    def test_admin_can_request_modification_on_a_paid_expense(
+            self, client, agent_hdr, manager_hdr, admin_hdr):
+        from app.models import AuditLog
+
+        expense = _create_expense(client, agent_hdr)
+        assert _approve(client, manager_hdr, expense['id'],
+                        decision='paid').status_code == 200
+
+        r = _approve(client, admin_hdr, expense['id'],
+                     decision='correction_requested',
+                     reason='The supplier was paid by Afritech Bridge')
+        assert r.status_code == 200, r.get_data(as_text=True)
+        body = r.get_json()['expense']
+        assert body['status'] == 'correction_requested'
+        assert body['correction_note'] == 'The supplier was paid by Afritech Bridge'
+        assert AuditLog.query.filter_by(
+            action='expense_super_admin_status_override', entity='expense',
+            entity_id=str(expense['id'])).first() is not None
