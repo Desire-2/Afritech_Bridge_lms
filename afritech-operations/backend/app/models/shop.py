@@ -485,6 +485,48 @@ class ShopUnknownBarcode(TimestampMixin, db.Model):
         }
 
 
+class ShopBarcodeIdentifier(TimestampMixin, db.Model):
+    """DB-level registry for barcodes the shop itself generates.
+
+    ``shop_products.barcode`` and ``shop_product_variants.barcode`` stay
+    non-unique on purpose: a manufacturer's GS1 code may legitimately appear
+    on several rebranded rows. Generated internal codes are different — they
+    belong to exactly one sellable variation — so they are additionally
+    recorded here behind a unique index. That makes cross-table uniqueness a
+    database guarantee rather than a service convention, while legacy shared
+    manufacturer codes remain untouched.
+
+    Rows are immutable pointers. A barcode already used by a stock movement or
+    a sale is never silently re-pointed; the catalogue routes refuse that and
+    direct the operator to a controlled correction.
+    """
+    __tablename__ = 'shop_barcode_identifiers'
+
+    id = db.Column(db.Integer, primary_key=True)
+    barcode = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    barcode_format = db.Column(db.String(32))
+    barcode_type = db.Column(db.String(16), default='internal', nullable=False)
+    product_id = db.Column(db.Integer, db.ForeignKey('shop_products.id'),
+                           nullable=False, index=True)
+    variant_id = db.Column(db.Integer, db.ForeignKey('shop_product_variants.id'),
+                           index=True)
+    source = db.Column(db.String(32), default='generated', nullable=False)
+    created_by = db.Column(db.Integer, db.ForeignKey('users.id'))
+
+    product = db.relationship('ShopProduct')
+    variant = db.relationship('ShopProductVariant')
+
+    def to_dict(self):
+        return {
+            'id': self.id, 'barcode': self.barcode,
+            'barcode_format': self.barcode_format,
+            'barcode_type': self.barcode_type,
+            'product_id': self.product_id, 'variant_id': self.variant_id,
+            'source': self.source, 'created_by': self.created_by,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+        }
+
+
 class ShopSkuReservation(TimestampMixin, db.Model):
     """A generated ``ATB…`` SKU handed out for a barcode that is not yet a
     product, and still waiting for its form to be saved.

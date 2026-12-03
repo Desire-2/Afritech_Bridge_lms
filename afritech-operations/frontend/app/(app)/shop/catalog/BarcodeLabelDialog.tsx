@@ -40,12 +40,12 @@ export function BarcodeLabelDialog({
 }) {
   const gtin = show && value ? gtinFormatFor(value, format) : null;
   const internal = barcodeType === 'internal' || !gtin;
-  const [printFormat, setPrintFormat] = useState('CODE_39');
+  const [printFormat, setPrintFormat] = useState('CODE_128');
   const [qty, setQty] = useState(1);
 
   useEffect(() => {
     if (!show) return;
-    setPrintFormat(internal ? 'CODE_39' : gtin || 'CODE_39');
+    setPrintFormat(internal ? 'CODE_128' : gtin || 'CODE_128');
     setQty(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [show, value]);
@@ -61,10 +61,14 @@ export function BarcodeLabelDialog({
   }
 
   const options: { value: string; label: string }[] = internal
-    ? [{ value: 'CODE_39', label: 'Code 39' }]
+    ? [
+        { value: 'CODE_128', label: 'Code 128 (recommended)' },
+        { value: 'CODE_39', label: 'Code 39 (legacy)' },
+      ]
     : [
         { value: gtin as string, label: formatLabel(gtin) },
-        { value: 'CODE_39', label: 'Code 39' },
+        { value: 'CODE_128', label: 'Code 128' },
+        { value: 'CODE_39', label: 'Code 39 (legacy)' },
       ];
 
   const labelCard = (key: number) => (
@@ -113,7 +117,7 @@ export function BarcodeLabelDialog({
         </div>
         <div className="text-secondary">
           {internal
-            ? 'Printed as Code 39, the shop’s own label symbology, so every till and handheld scanner can read it.'
+            ? 'Printed as Code 128, the shop’s own label symbology, so every till and handheld scanner can read it compactly.'
             : 'Printed exactly as issued by the manufacturer; Code 39 is offered for a reprint of the same value.'}
         </div>
       </div>

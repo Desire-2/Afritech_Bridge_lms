@@ -29,8 +29,9 @@ from ...services.shop_sku import (
 )
 from ...services.barcode import (
     ShopBarcodeError, UNKNOWN_CONTEXTS, barcode_candidates, barcode_identity,
-    detect_format, normalize_barcode, record_unknown_scan, register_barcode,
-    resolve_all as resolve_all_barcodes, validate_barcode,
+    barcode_in_use, detect_format, normalize_barcode, record_unknown_scan,
+    register_barcode, register_generated_barcode, resolve_all as resolve_all_barcodes,
+    sync_generated_registration, validate_barcode,
 )
 
 bp = Blueprint('shop_catalog', __name__, url_prefix='/api/shop')
@@ -350,6 +351,7 @@ def _apply_variants(product, entries, allow_shared=False):
         seen.add(sku)
         variant = ShopProductVariant.query.filter_by(
             product_id=product.id, sku=sku).first()
+        is_new_variant = variant is None
         if variant is None:
             variant = ShopProductVariant(product_id=product.id, sku=sku)
             db.session.add(variant)
@@ -362,6 +364,14 @@ def _apply_variants(product, entries, allow_shared=False):
         if {'barcode', 'barcode_format', 'barcode_type'} & set(entry):
             _apply_barcode_payload(variant, entry, is_product=False,
                                    allow_shared=allow_shared)
+        # Every *new* sellable variation gets its own generated barcode. An
+        # existing row with no code is left alone unless the caller explicitly
+        # opts in, so historical catalogue data is never rewritten silently.
+        if (not variant.barcode and 'barcode' not in entry
+                and (is_new_variant or entry.get('auto_barcode'))):
+            db.session.flush()
+            register_generated_barcode(variant, is_product=False,
+                                       created_by=current_user_id())
         variant.is_active = bool(entry.get('is_active', True))
         variant.sort_order = int(entry.get('sort_order') or index)
         if 'image_path' in entry:
@@ -454,6 +464,13 @@ def _barcode_error(error):
     return _stock_error(error)
 
 
+def _forced_barcode_change(data):
+    """True only for the deliberate, audited super-admin correction path."""
+    user = current_user()
+    return bool(data.get('force_barcode_change') and user
+                and getattr(user, 'is_super_admin', False))
+
+
 def _apply_barcode_payload(row, data, *, is_product, allow_shared=False):
     """Validate the barcode fields of a payload and write them onto a product
     or variant.
@@ -464,6 +481,7 @@ def _apply_barcode_payload(row, data, *, is_product, allow_shared=False):
     another product already owns on purpose; a code owned *inside this same
     product* is never shareable.
     """
+    previous_code = row.barcode
     if 'barcode' in data:
         barcode = _normalize_incoming_barcode(data.get('barcode'),
                                               data.get('barcode_format'))
@@ -474,6 +492,15 @@ def _apply_barcode_payload(row, data, *, is_product, allow_shared=False):
     if barcode:
         if fmt:
             barcode = validate_barcode(barcode, fmt)
+        if (row.id and row.barcode and row.barcode != barcode
+                and barcode_in_use(row if is_product else row.product,
+                                   None if is_product else row)
+                and not _forced_barcode_change(data)):
+            raise ShopBarcodeError(
+                'This barcode is locked because the item has already moved '
+                'stock or been sold. A super admin can force a controlled '
+                'correction with force_barcode_change and a reason.', 409,
+                'barcode_locked')
         conflict = _duplicate_barcode_error(
             barcode_candidates(
                 barcode,
@@ -491,6 +518,13 @@ def _apply_barcode_payload(row, data, *, is_product, allow_shared=False):
     row.barcode = barcode
     row.barcode_format = fmt
     row.barcode_type = btype
+    # A controlled correction or a clear has to move the registry with the
+    # column; otherwise a retired code could be minted again and the new code
+    # would live outside the DB-level uniqueness guarantee.
+    if row.id:
+        sync_generated_registration(
+            row, is_product=is_product, previous_code=previous_code,
+            created_by=current_user_id())
 
 
 def _duplicate_barcode_error(candidates, *, own_tree_ids=(), allow_shared=False):
@@ -634,9 +668,18 @@ def list_products():
     search = request.args.get('q', '').strip()
     if search:
         like = f'%{search}%'
-        q = q.filter(db.or_(ShopProduct.name.ilike(like),
-                            ShopProduct.sku.ilike(like),
-                            ShopProduct.barcode.ilike(like)))
+        q = q.filter(db.or_(
+            ShopProduct.name.ilike(like),
+            ShopProduct.sku.ilike(like),
+            ShopProduct.barcode.ilike(like),
+            # A variation is a sellable identity of its own: typing its SKU or
+            # scanning its label into the catalogue search must find the parent.
+            ShopProduct.variants.any(db.or_(
+                ShopProductVariant.name.ilike(like),
+                ShopProductVariant.sku.ilike(like),
+                ShopProductVariant.barcode.ilike(like),
+            )),
+        ))
     if request.args.get('category_id', type=int):
         q = q.filter_by(category_id=request.args.get('category_id', type=int))
     if request.args.get('brand_id', type=int):
@@ -849,13 +892,24 @@ def assign_product_barcode(product_id):
         if variant is None or variant.product_id != product.id:
             return json_error('Variant not found', 404, 'variant_not_found')
     target = variant if variant is not None else product
+    if (barcode_in_use(product, variant)
+            and (data.get('barcode') or None) != (target.barcode or None)
+            and not _forced_barcode_change(data)):
+        return json_error(
+            'This barcode is locked because the item has already moved stock '
+            'or been sold. A super admin can force a controlled correction.',
+            409, 'barcode_locked')
     if not data.get('barcode'):
         previous = {'barcode': target.barcode,
                     'barcode_format': target.barcode_format,
                     'barcode_type': target.barcode_type}
+        previous_code = target.barcode
         target.barcode = None
         target.barcode_format = None
         target.barcode_type = 'external'
+        sync_generated_registration(
+            target, is_product=variant is None, previous_code=previous_code,
+            created_by=current_user_id())
         db.session.commit()
         if previous['barcode']:
             audit('shop_barcode_changed',
@@ -865,10 +919,14 @@ def assign_product_barcode(product_id):
                              'barcode_type': 'external'})
         return jsonify(_barcode_assignment_payload(product, variant))
     try:
+        previous_code = target.barcode
         register_barcode(current_user(), product=product, value=data['barcode'],
                          fmt=data.get('barcode_format'),
                          btype=data.get('barcode_type'), variant=variant,
                          allow_shared=bool(data.get('allow_shared_barcode')))
+        sync_generated_registration(
+            target, is_product=variant is None, previous_code=previous_code,
+            created_by=current_user_id())
         db.session.commit()
     except ShopBarcodeError as error:
         return _barcode_error(error)
@@ -1061,6 +1119,9 @@ def create_product():
         _apply_variants(product, data.get('variants'),
                                 allow_shared=bool(data.get('allow_shared_barcode')))
         _apply_bundle(product, data.get('bundle_items'))
+        if not product.barcode and data.get('auto_barcode'):
+            register_generated_barcode(product, is_product=True,
+                                       created_by=current_user_id())
     except ShopStockError as error:
         return _stock_error(error)
     # The SKU this row consumed is spent — drop its hold so the table only

@@ -569,6 +569,102 @@ class ShopStockAdjustmentItem(db.Model):
         return payload
 
 
+class ShopStockIntake(TimestampMixin, db.Model):
+    """A guide-driven bulk stock receipt that is not tied to a purchase order.
+
+    Small shops receive mixed boxes (a few phone covers, chargers and cables)
+    without raising a formal PO first. The intake is the document that keeps
+    those receipts auditable: every line names the exact product/variation,
+    the barcode printed on it, the quantity and the unit cost, while stock
+    itself still moves only through ``post_movement`` (``purchase``).
+    """
+    __tablename__ = 'shop_stock_intakes'
+
+    id = db.Column(db.Integer, primary_key=True)
+    intake_number = db.Column(db.String(32), unique=True, nullable=False, index=True)
+    branch_id = db.Column(db.Integer, db.ForeignKey('branches.id'),
+                          nullable=False, index=True)
+    supplier_id = db.Column(db.Integer, db.ForeignKey('shop_suppliers.id'))
+    source = db.Column(db.String(32), default='bulk_entry', nullable=False)
+    status = db.Column(db.String(32), default='posted', nullable=False, index=True)
+    notes = db.Column(db.String(500))
+    total_cost = db.Column(db.Numeric(16, 4), default=0, nullable=False)
+    created_by = db.Column(db.Integer, db.ForeignKey('users.id'))
+    posted_at = db.Column(db.DateTime(timezone=True))
+
+    branch = db.relationship('Branch')
+    supplier = db.relationship('ShopSupplier')
+    creator = db.relationship('User', foreign_keys=[created_by])
+    items = db.relationship('ShopStockIntakeItem', backref='intake',
+                            cascade='all, delete-orphan',
+                            order_by='ShopStockIntakeItem.id')
+
+    def to_dict(self, user=None, include_items=False):
+        from ..auth.shop_scope import can_view_shop_costs
+        payload = {
+            'id': self.id, 'intake_number': self.intake_number,
+            'branch_id': self.branch_id,
+            'branch': self.branch.name if self.branch else None,
+            'supplier_id': self.supplier_id,
+            'supplier': self.supplier.company_name if self.supplier else None,
+            'source': self.source, 'status': self.status, 'notes': self.notes,
+            'created_by': self.created_by,
+            'created_by_name': (self.creator.employee.full_name
+                                if self.creator and self.creator.employee
+                                else self.creator.email if self.creator else None),
+            'posted_at': self.posted_at.isoformat() if self.posted_at else None,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+            'item_count': len(self.items),
+            'units': sum(int(i.quantity or 0) for i in self.items),
+        }
+        if user is None or can_view_shop_costs(user):
+            payload['total_cost'] = round(float(self.total_cost or 0), 2)
+        if include_items:
+            payload['items'] = [i.to_dict(user=user) for i in self.items]
+        return payload
+
+
+class ShopStockIntakeItem(db.Model):
+    __tablename__ = 'shop_stock_intake_items'
+
+    id = db.Column(db.Integer, primary_key=True)
+    intake_id = db.Column(db.Integer, db.ForeignKey('shop_stock_intakes.id'),
+                          nullable=False, index=True)
+    product_id = db.Column(db.Integer, db.ForeignKey('shop_products.id'),
+                           nullable=False, index=True)
+    variant_id = db.Column(db.Integer, db.ForeignKey('shop_product_variants.id'),
+                           index=True)
+    quantity = db.Column(db.Integer, nullable=False, default=0)
+    unit_cost = db.Column(db.Numeric(16, 4), default=0, nullable=False)
+    barcode = db.Column(db.String(64), index=True)
+    note = db.Column(db.String(255))
+
+    product = db.relationship('ShopProduct')
+    variant = db.relationship('ShopProductVariant')
+
+    @property
+    def line_cost(self):
+        return int(self.quantity or 0) * float(self.unit_cost or 0)
+
+    def to_dict(self, user=None):
+        from ..auth.shop_scope import can_view_shop_costs
+        payload = {
+            'id': self.id, 'intake_id': self.intake_id,
+            'product_id': self.product_id,
+            'product': self.product.name if self.product else None,
+            'sku': (self.variant.sku if self.variant
+                    else self.product.sku if self.product else None),
+            'variant_id': self.variant_id,
+            'variant': self.variant.name if self.variant else None,
+            'quantity': int(self.quantity or 0),
+            'barcode': self.barcode, 'note': self.note,
+        }
+        if user is None or can_view_shop_costs(user):
+            payload['unit_cost'] = round(float(self.unit_cost or 0), 4)
+            payload['line_cost'] = round(self.line_cost, 2)
+        return payload
+
+
 class ShopStockAlert(db.Model):
     """Persisted low-stock / overdue / dead-stock alert, de-duplicated by key."""
     __tablename__ = 'shop_stock_alerts'

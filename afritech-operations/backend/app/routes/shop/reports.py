@@ -540,10 +540,15 @@ def stock_report():
         value = (quantity * float(balance.average_cost or 0)) if show_cost else 0.0
         if show_cost:
             valuation += value
+        target = balance.variant if balance.variant else product
         rows.append({
-            'product': product.name,
+            'product': product.name, 'product_id': product.id,
+            'variant_id': balance.variant_id,
             'variant': balance.variant.name if balance.variant else None,
-            'sku': balance.variant.sku if balance.variant else product.sku,
+            'sku': target.sku,
+            'barcode': target.barcode,
+            'barcode_format': target.barcode_format,
+            'barcode_type': target.barcode_type,
             'branch': balance.branch.name if balance.branch else None,
             'quantity': quantity, 'reserved': reserved,
             'damaged': damaged, 'available': available,

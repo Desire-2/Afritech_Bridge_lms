@@ -96,7 +96,11 @@ def shop_stock_alert(scope_date=None):
             continue
         available = max(int(b.quantity) - int(b.reserved_quantity), 0)
         key = f'stock:{b.product_id}:{b.variant_id or 0}:{b.branch_id}'
-        name = b.product.name
+        # Alerts are per balance row, i.e. per *variation*. Naming the variation
+        # in the message is what makes a "Black 128GB" alert actionable instead
+        # of sending staff to a product that still looks stocked in other colours.
+        name = (f'{b.product.name} — {b.variant.name}'
+                if b.variant is not None else b.product.name)
         if available > threshold:
             _close_alert(key)
             continue

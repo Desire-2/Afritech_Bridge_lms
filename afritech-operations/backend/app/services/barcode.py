@@ -24,9 +24,12 @@ blueprints can all use it without a circular import:
 """
 from datetime import datetime, timezone
 
+from sqlalchemy.exc import IntegrityError
+
 from ..extensions import db
 from ..models import (
-    Branch, ShopProduct, ShopProductVariant, ShopUnknownBarcode,
+    Branch, ShopBarcodeIdentifier, ShopProduct, ShopProductVariant,
+    ShopSeries, ShopUnknownBarcode,
 )
 from .audit import audit
 from .notifications import notify_users_with_permission
@@ -40,6 +43,17 @@ GENERIC_FORMATS = ('UNKNOWN', 'CODE_128', 'CODE_39', 'ITF', 'QR_CODE',
 UNKNOWN_CONTEXTS = ('pos', 'receiving', 'count', 'lookup')
 MAX_BARCODE_LENGTH = 64
 UNKNOWN_SCAN_NOTIFY_AT = 3
+
+GENERATED_PREFIX = 'ATB'
+"""Prefix of an internally generated barcode (never a GS1-issued GTIN)."""
+
+GENERATED_WIDTH = 10
+"""Digits after the prefix: ``ATB`` + 10 → ``ATB0000000001``."""
+
+GENERATED_SERIES_KEY = 'barcode-atb'
+"""Counter row key; deliberately not dated, like the SKU counter."""
+
+GENERATED_ATTEMPTS = 8
 
 
 class ShopBarcodeError(ShopStockError):
@@ -185,6 +199,168 @@ def barcode_identity(value, fmt=None, btype=None):
     resolved = fmt if (fmt and fmt != 'UNKNOWN') else detect_format(value)
     return resolved, btype or ('external' if resolved in GTIN_FORMATS
                                else 'internal')
+
+
+def format_generated_barcode(number) -> str:
+    """``7`` → ``ATB0000000007``. The one place generated codes are formatted."""
+    return f'{GENERATED_PREFIX}{int(number):0{GENERATED_WIDTH}d}'
+
+
+def is_generated_barcode(value) -> bool:
+    """True when ``value`` looks like an ``ATB0000000007`` generated code."""
+    if not isinstance(value, str) or not value.startswith(GENERATED_PREFIX):
+        return False
+    digits = value[len(GENERATED_PREFIX):]
+    return len(digits) == GENERATED_WIDTH and digits.isdigit()
+
+
+def _generated_barcode_taken(value) -> bool:
+    if ShopProduct.query.filter_by(barcode=value).first() is not None:
+        return True
+    if ShopProductVariant.query.filter_by(barcode=value).first() is not None:
+        return True
+    return ShopBarcodeIdentifier.query.filter_by(barcode=value).first() is not None
+
+
+def generate_internal_barcode() -> str:
+    """Mint the next unused internal ``ATB…`` barcode atomically.
+
+    Uses the same ``UPDATE shop_series SET last_number = last_number + 1``
+    pattern as document numbering and SKU allocation. The series is global
+    (never dated), so a code is never reused on a later day.
+    """
+    for _ in range(GENERATED_ATTEMPTS):
+        result = db.session.execute(
+            ShopSeries.__table__.update()
+            .where(ShopSeries.key == GENERATED_SERIES_KEY)
+            .values(last_number=ShopSeries.last_number + 1))
+        if result.rowcount:
+            row = db.session.execute(
+                db.select(ShopSeries).where(ShopSeries.key == GENERATED_SERIES_KEY)
+                .execution_options(populate_existing=True)
+            ).scalar_one()
+            value = format_generated_barcode(row.last_number)
+            if not _generated_barcode_taken(value):
+                return value
+            continue
+        try:
+            with db.session.begin_nested():
+                db.session.add(ShopSeries(key=GENERATED_SERIES_KEY, last_number=1))
+                db.session.flush()
+        except IntegrityError:
+            continue
+        value = format_generated_barcode(1)
+        if not _generated_barcode_taken(value):
+            return value
+    raise ShopBarcodeError(
+        'Could not allocate a barcode — the generated barcode sequence is stuck.',
+        500, 'barcode_generator_failed')
+
+
+def register_generated_barcode(row, *, is_product, created_by=None,
+                               value=None, source='generated'):
+    """Generate (or accept) an internal code and record it in the registry.
+
+    ``row`` must be flushed so it has a primary key. The unique index on
+    ``shop_barcode_identifiers.barcode`` is what makes the code unique across
+    products *and* variants, not just per table.
+    """
+    if row.barcode:
+        return row.barcode
+    code = value or generate_internal_barcode()
+    code = validate_barcode(code, 'CODE_128')
+    existing = ShopBarcodeIdentifier.query.filter_by(barcode=code).first()
+    if existing is not None:
+        if (is_product and existing.product_id == row.id
+                and existing.variant_id is None):
+            row.barcode = code
+            row.barcode_format = 'CODE_128'
+            row.barcode_type = 'internal'
+            return code
+        raise ShopBarcodeError(
+            'This barcode is already registered to another item.', 409,
+            'duplicate_barcode', existing=existing.to_dict())
+    row.barcode = code
+    row.barcode_format = 'CODE_128'
+    row.barcode_type = 'internal'
+    if row.id is None:
+        db.session.flush()
+    db.session.add(ShopBarcodeIdentifier(
+        barcode=code, barcode_format='CODE_128', barcode_type='internal',
+        product_id=row.id if is_product else row.product_id,
+        variant_id=None if is_product else row.id,
+        source=source, created_by=created_by,
+    ))
+    try:
+        db.session.flush()
+    except IntegrityError:
+        raise ShopBarcodeError(
+            'This barcode is already registered to another item.', 409,
+            'duplicate_barcode')
+    audit('shop_barcode_generated',
+          'shop_product' if is_product else 'shop_product_variant', row.id,
+          new_value={'barcode': code, 'barcode_format': 'CODE_128',
+                     'barcode_type': 'internal', 'source': source})
+    return code
+
+
+def sync_generated_registration(row, *, is_product, previous_code=None,
+                                created_by=None):
+    """Keep the generated-code registry aligned after a controlled change.
+
+    ``register_generated_barcode`` owns the common path (a brand-new row).
+    This helper exists for the exceptional ones — a super-admin correction or
+    an explicit clear — where a code that was already registered moves or
+    disappears. Any *new* generated code is registered under the same unique
+    index, so uniqueness survives the correction; a code the row no longer
+    carries is retired from the registry in the same transaction.
+    """
+    owner_product = row.id if is_product else row.product_id
+    owner_variant = None if is_product else row.id
+    if previous_code and previous_code != row.barcode:
+        old = ShopBarcodeIdentifier.query.filter_by(
+            barcode=previous_code, product_id=owner_product,
+            variant_id=owner_variant).first()
+        if old is not None:
+            db.session.delete(old)
+            db.session.flush()
+
+    code = row.barcode
+    if not code or not is_generated_barcode(code):
+        return
+    existing = ShopBarcodeIdentifier.query.filter_by(barcode=code).first()
+    if existing is None:
+        db.session.add(ShopBarcodeIdentifier(
+            barcode=code, barcode_format=row.barcode_format or 'CODE_128',
+            barcode_type='internal', product_id=owner_product,
+            variant_id=owner_variant, source='changed',
+            created_by=created_by))
+        db.session.flush()
+    elif (existing.product_id != owner_product
+          or existing.variant_id != owner_variant):
+        raise ShopBarcodeError(
+            'This barcode is already registered to another item.', 409,
+            'duplicate_barcode', existing=existing.to_dict())
+
+
+def barcode_in_use(product, variant=None) -> bool:
+    """Has this product/variation already traded or moved stock?
+
+    Used to keep an assigned barcode immutable after its first use: receipts
+    and sale lines snapshot the value, so silently changing it would make old
+    documents disagree with the shelf. A deliberate correction has to go
+    through the catalogue's explicit force path and is audited.
+    """
+    from ..models import ShopSaleItem, ShopStockMovement
+    if variant is not None:
+        if ShopStockMovement.query.filter_by(variant_id=variant.id).first():
+            return True
+        return ShopSaleItem.query.filter_by(variant_id=variant.id).first() is not None
+    if ShopStockMovement.query.filter_by(product_id=product.id,
+                                         variant_id=None).first():
+        return True
+    return ShopSaleItem.query.filter_by(product_id=product.id,
+                                        variant_id=None).first() is not None
 
 
 def barcode_candidates(value, *, exclude_product_id=None, exclude_variant_id=None):

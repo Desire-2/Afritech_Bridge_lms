@@ -16,7 +16,8 @@ from ...models import (
     ShopInventoryBalance, ShopStockMovement, ShopProduct, ShopProductVariant,
     ShopStockCount, ShopStockCountItem, ShopStockAdjustment,
     ShopStockAdjustmentItem, ShopStockTransfer, ShopStockTransferItem,
-    ShopSerializedItem, ShopStockAlert, Branch,
+    ShopSerializedItem, ShopStockAlert, ShopStockIntake, ShopStockIntakeItem,
+    ShopSupplier, ShopProductPriceHistory, Branch,
 )
 from ...auth.auth import require_permission, require_any_permission, current_user
 from ...auth.shop_scope import can_view_shop_costs, can_view_all_shop_branches
@@ -26,6 +27,10 @@ from ...services.shop_inventory import (
     restore_damaged, get_balance, product_stock, stock_value,
 )
 from ...services.shop_series import next_number
+from ...services.barcode import (
+    barcode_in_use, register_barcode, register_generated_barcode,
+    validate_barcode,
+)
 from ..helpers import json_error, parse_json, paginate, paginate_response, required
 from .common import (
     payload_for, resolve_branch, scoped_branch_id, user_branch_id,
@@ -253,6 +258,262 @@ def create_adjustment():
     audit('shop_adjustment_applied', 'shop_adjustment', adjustment.id,
           new_value=payload_for(adjustment))
     return jsonify({'adjustment': payload_for(adjustment, include_items=True)}), 201
+
+
+# ── guided bulk stock intake ────────────────────────────────────────────────
+
+@bp.get('/intakes')
+@require_permission('shop.inventory.view')
+def list_stock_intakes():
+    q = ShopStockIntake.query
+    branch_id = scoped_branch_id()
+    if branch_id is not None:
+        q = q.filter_by(branch_id=branch_id)
+    if request.args.get('status'):
+        q = q.filter_by(status=request.args.get('status'))
+    p = paginate(q.order_by(ShopStockIntake.id.desc()))
+    user = current_user()
+    return paginate_response([r.to_dict(user=user) for r in p.items], p)
+
+
+@bp.get('/intakes/<int:row_id>')
+@require_permission('shop.inventory.view')
+def get_stock_intake(row_id):
+    row = ShopStockIntake.query.get(row_id)
+    if not row:
+        return json_error('Stock intake not found', 404)
+    return jsonify({'intake': payload_for(row, include_items=True)})
+
+
+@bp.post('/intakes/preview')
+@require_permission('shop.inventory.receive')
+def preview_stock_intake():
+    """Resolve a guided receipt without changing stock or minting codes.
+
+    The review step needs to show exactly what will happen — which variation
+    each line maps to, whether the barcode is reused or will be generated and
+    what the line cost is — while staying a pure read.
+    """
+    data = parse_json()
+    entries = data.get('items') or []
+    if not isinstance(entries, list) or not entries:
+        return json_error('At least one stock line is required', 400)
+    try:
+        branch = resolve_branch(request_branch_id_from_body(data))
+    except ShopStockError as error:
+        return stock_error(error)
+    lines = []
+    total = 0.0
+    units = 0
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return json_error('Each stock line must be an object', 400,
+                              'invalid_line')
+        lookup = dict(entry)
+        if entry.get('barcode') and not entry.get('product_id'):
+            lookup['sku'] = entry['barcode']
+        try:
+            product, variant = _resolve_item(lookup)
+            quantity = int(entry.get('quantity') or 0)
+        except ShopStockError as error:
+            return stock_error(error)
+        except (TypeError, ValueError):
+            return json_error('Quantities must be numbers', 400,
+                              'invalid_quantity')
+        if quantity <= 0:
+            return json_error('Received quantity must be positive', 400,
+                              'invalid_quantity')
+        if product.has_variants and variant is None:
+            return json_error(
+                f'{product.name} has variations — choose the exact variation '
+                'being received.', 400, 'variant_required')
+        target = variant if variant is not None else product
+        unit_cost = entry.get('unit_cost')
+        if unit_cost in (None, ''):
+            unit_cost = (float(variant.purchase_cost)
+                         if variant is not None and variant.purchase_cost is not None
+                         else float(product.purchase_cost or 0))
+        try:
+            unit_cost = float(unit_cost or 0)
+        except (TypeError, ValueError):
+            return json_error('Costs must be numbers', 400, 'invalid_cost')
+        if unit_cost < 0:
+            return json_error('Unit cost cannot be negative', 400, 'invalid_cost')
+        planned = target.barcode or None
+        existing_balance = get_balance(product.id, branch.id,
+                                       variant_id=variant.id if variant else None)
+        lines.append({
+            'product_id': product.id, 'product': product.name,
+            'variant_id': variant.id if variant else None,
+            'variant': variant.name if variant else None,
+            'sku': target.sku,
+            'barcode': planned,
+            'barcode_action': 'reuse' if planned else 'generate',
+            'quantity': quantity, 'unit_cost': round(unit_cost, 4),
+            'line_cost': round(quantity * unit_cost, 2),
+            'stock_before': int(existing_balance.quantity) if existing_balance else 0,
+        })
+        total += quantity * unit_cost
+        units += quantity
+    return jsonify({'branch_id': branch.id, 'branch': branch.name,
+                    'items': lines, 'total_cost': round(total, 2),
+                    'units': units, 'line_count': len(lines)})
+
+
+@bp.post('/intakes')
+@require_permission('shop.inventory.receive')
+def create_stock_intake():
+    """Post a guided bulk receipt through the one stock engine.
+
+    The request is all-or-nothing: every line resolves to exactly one
+    product/variation, gets a barcode (existing, explicitly supplied, or
+    generated), then ``post_movement`` appends the purchase ledger row. If any
+    line fails, the whole intake and every movement it wrote roll back.
+    """
+    data = parse_json()
+    entries = data.get('items') or []
+    if not isinstance(entries, list) or not entries:
+        return json_error('At least one stock line is required', 400)
+    try:
+        branch = resolve_branch(request_branch_id_from_body(data))
+    except ShopStockError as error:
+        return stock_error(error)
+
+    supplier = None
+    if data.get('supplier_id'):
+        supplier = ShopSupplier.query.get(data['supplier_id'])
+        if supplier is None:
+            return json_error('Supplier not found', 404, 'supplier_not_found')
+
+    intake = ShopStockIntake(
+        intake_number=next_number('goods_receipt'),
+        branch_id=branch.id,
+        supplier_id=supplier.id if supplier else None,
+        source=str(data.get('source') or 'bulk_entry')[:32],
+        status='posted',
+        notes=data.get('notes'),
+        created_by=current_user_id(),
+        posted_at=datetime.now(timezone.utc),
+    )
+    db.session.add(intake)
+    db.session.flush()
+
+    total = 0.0
+    try:
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ShopStockError('Each stock line must be an object', 400,
+                                     'invalid_line')
+            lookup = dict(entry)
+            if entry.get('barcode') and not entry.get('product_id'):
+                lookup['sku'] = entry['barcode']
+            product, variant = _resolve_item(lookup)
+            quantity = int(entry.get('quantity') or 0)
+            if quantity <= 0:
+                raise ShopStockError('Received quantity must be positive', 400,
+                                     'invalid_quantity')
+            if product.has_variants and variant is None:
+                raise ShopStockError(
+                    f'{product.name} has variations — choose the exact '
+                    'variation being received.', 400, 'variant_required')
+            if variant is not None and variant.product_id != product.id:
+                raise ShopStockError('Variant does not belong to that product',
+                                     400, 'invalid_variant')
+
+            target = variant if variant is not None else product
+            unit_cost = entry.get('unit_cost')
+            if unit_cost in (None, ''):
+                unit_cost = (float(variant.purchase_cost)
+                             if variant is not None
+                             and variant.purchase_cost is not None
+                             else float(product.purchase_cost or 0))
+            unit_cost = float(unit_cost or 0)
+            if unit_cost < 0:
+                raise ShopStockError('Unit cost cannot be negative', 400,
+                                     'invalid_cost')
+
+            requested = entry.get('barcode')
+            if requested not in (None, ''):
+                requested = validate_barcode(requested, entry.get('barcode_format'))
+                if requested != target.barcode:
+                    if (target.barcode and barcode_in_use(product, variant)
+                            and not (data.get('force_barcode_change')
+                                     and current_user().is_super_admin)):
+                        raise ShopStockError(
+                            'That barcode is locked by existing stock history',
+                            409, 'barcode_locked')
+                    register_barcode(
+                        current_user(), product=product, value=requested,
+                        fmt=entry.get('barcode_format'),
+                        btype=entry.get('barcode_type'), variant=variant,
+                        allow_shared=bool(entry.get('allow_shared_barcode')))
+            if not target.barcode:
+                register_generated_barcode(
+                    target, is_product=variant is None,
+                    created_by=current_user_id())
+
+            item = ShopStockIntakeItem(
+                intake_id=intake.id, product_id=product.id,
+                variant_id=variant.id if variant else None,
+                quantity=quantity, unit_cost=unit_cost,
+                barcode=target.barcode, note=entry.get('note'))
+            intake.items.append(item)
+
+            post_movement(
+                product_id=product.id, branch_id=branch.id,
+                variant_id=variant.id if variant else None,
+                movement_type='purchase', quantity=quantity,
+                unit_cost=unit_cost, reference_type='stock_intake',
+                reference_id=intake.id,
+                note=f'Bulk intake {intake.intake_number}',
+                user_id=current_user_id())
+
+            _record_intake_cost(product, variant, unit_cost,
+                                intake.intake_number)
+            total += quantity * unit_cost
+
+        intake.total_cost = round(total, 4)
+        db.session.commit()
+    except ShopStockError as error:
+        db.session.rollback()
+        return stock_error(error)
+    except (TypeError, ValueError):
+        db.session.rollback()
+        return json_error('Quantities and costs must be numbers', 400,
+                          'invalid_quantity')
+
+    audit('shop_stock_intake_posted', 'shop_stock_intake', intake.id,
+          new_value=payload_for(intake, include_items=True))
+    return jsonify({'intake': payload_for(intake, include_items=True)}), 201
+
+
+def _record_intake_cost(product, variant, unit_cost, reason):
+    """Keep the catalogue's reference cost in step with the receipt."""
+    if unit_cost is None:
+        return
+    if variant is not None:
+        old = variant.purchase_cost
+        if old is not None and float(old) == float(unit_cost):
+            return
+        db.session.add(ShopProductPriceHistory(
+            product_id=product.id, variant_id=variant.id,
+            field='purchase_cost',
+            old_value=None if old is None else str(old),
+            new_value=str(unit_cost), reason=reason,
+            changed_by=current_user_id(),
+            created_at=datetime.now(timezone.utc)))
+        variant.purchase_cost = unit_cost
+        return
+    old = product.purchase_cost
+    if old is not None and float(old) == float(unit_cost):
+        return
+    db.session.add(ShopProductPriceHistory(
+        product_id=product.id, field='purchase_cost',
+        old_value=None if old is None else str(old),
+        new_value=str(unit_cost), reason=reason,
+        changed_by=current_user_id(),
+        created_at=datetime.now(timezone.utc)))
+    product.purchase_cost = unit_cost
 
 
 def _resolve_item(entry):

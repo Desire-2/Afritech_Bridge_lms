@@ -675,6 +675,9 @@ function CatalogInner() {
         brand_id: form.brand_id ? Number(form.brand_id) : undefined,
         warranty_months: form.warranty_months !== '' ? Number(form.warranty_months) : undefined,
         description: form.description || undefined,
+        // No scanned code? The backend mints one so the item is sellable and
+        // printable from the moment it is created.
+        auto_barcode: true,
       };
       // Absent SKU = let the backend mint one; a reserved SKU is sent back so
       // the scan's number is the number the row ends up with.
@@ -827,6 +830,9 @@ function CatalogInner() {
       <PageHeader title="Catalogue" subtitle="Products, variants and pricing"
         actions={
           <>
+            <Link className="btn btn-outline-secondary" href="/shop/labels">
+              <i className="bi bi-upc-scan me-1" /> Print labels
+            </Link>
             {canEdit && (
               <Link className="btn btn-outline-secondary" href="/shop/taxonomy">
                 <i className="bi bi-tags me-1" /> Manage categories &amp; brands

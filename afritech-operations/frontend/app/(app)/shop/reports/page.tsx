@@ -380,7 +380,7 @@ export default function ShopReportsPage() {
                   <table className="table table-hover mb-0">
                     <thead>
                       <tr>
-                        <th>Product</th><th>SKU</th><th>Variant</th><th>Branch</th>
+                        <th>Product</th><th>SKU</th><th>Barcode</th><th>Variant</th><th>Branch</th>
                         <th className="text-end">Qty</th>
                         <th className="text-end">Reserved</th>
                         <th className="text-end">Available</th>
@@ -395,6 +395,7 @@ export default function ShopReportsPage() {
                         <tr key={`${r.sku}-${r.branch}-${i}`}>
                           <td className="fw-semibold">{r.product}</td>
                           <td className="small">{r.sku || '—'}</td>
+                          <td className="small font-monospace">{r.barcode || '—'}</td>
                           <td className="small">{r.variant || '—'}</td>
                           <td className="small">{r.branch || '—'}</td>
                           <td className="text-end">{r.quantity}</td>

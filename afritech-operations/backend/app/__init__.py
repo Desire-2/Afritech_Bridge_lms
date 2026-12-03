@@ -59,6 +59,9 @@ def create_app(config_name='default'):
     from .seeds import register_cli as register_seed_cli
     register_seed_cli(app)
 
+    from .shop_cli import register_cli as register_shop_cli
+    register_shop_cli(app)
+
     from .routes import register_routes
     register_routes(app)
 

@@ -199,6 +199,8 @@ export const NAV: NavGroup[] = [
       { label: 'Catalogue', href: '/shop/catalog', icon: 'bi-box-seam', perm: [P.shopProductsView, P.shopView] },
       { label: 'Catalogue Setup', href: '/shop/taxonomy', icon: 'bi-pencil-square', perm: [P.shopProductsView, P.shopView] },
       { label: 'Inventory', href: '/shop/inventory', icon: 'bi-stack', perm: P.shopInventoryView },
+      { label: 'Bulk Stock Intake', href: '/shop/inventory/intake', icon: 'bi-box-arrow-in-down', perm: P.shopInventoryReceive },
+      { label: 'Barcode Labels', href: '/shop/labels', icon: 'bi-upc-scan', perm: [P.shopProductsView, P.shopInventoryView] },
       { label: 'Purchasing', href: '/shop/purchasing', icon: 'bi-truck', perm: [P.shopPurchasesView, P.shopSuppliersView] },
       { label: 'Customers', href: '/shop/customers', icon: 'bi-person-vcard', perm: [P.shopCustomersView, P.shopSalesView] },
       { label: 'Warranty', href: '/shop/warranty', icon: 'bi-shield-check', perm: [P.shopWarrantyView, P.shopWarrantyManage] },

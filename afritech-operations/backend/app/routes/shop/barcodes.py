@@ -8,13 +8,19 @@ from flask import Blueprint, jsonify, request
 
 from ...extensions import db
 from ...models import (
-    ShopProduct, ShopUnknownBarcode, SHOP_UNKNOWN_BARCODE_CONTEXTS,
-    SHOP_UNKNOWN_BARCODE_STATUSES,
+    ShopProduct, ShopProductVariant, ShopUnknownBarcode,
+    SHOP_UNKNOWN_BARCODE_CONTEXTS, SHOP_UNKNOWN_BARCODE_STATUSES,
 )
-from ...auth.auth import require_permission, require_any_permission
+from ...auth.auth import (
+    require_permission, require_any_permission, current_user,
+)
 from ...services.audit import audit
+from ...services.barcode import (
+    normalize_barcode, register_generated_barcode, ShopBarcodeError,
+)
+from ...services.shop_inventory import ShopStockError
 from ..helpers import json_error, paginate, paginate_response, parse_json
-from ...services.barcode import normalize_barcode, ShopBarcodeError
+from .common import resolve_branch
 
 bp = Blueprint('shop_unknown_barcodes', __name__, url_prefix='/api/shop')
 
@@ -105,3 +111,220 @@ def update_unknown_barcode(row_id):
                          'resolved_product_id': row.resolved_product_id})
     db.session.commit()
     return jsonify({'unknown_barcode': row.to_dict()})
+
+
+# ── printable label sheets ──────────────────────────────────────────────────
+
+LABEL_MODES = ('variation', 'unit', 'custom')
+MAX_LABELS = 500
+
+
+def _label_target(entry):
+    """Resolve one label request to (product, variant, target row)."""
+    raw_product = entry.get('product_id')
+    if raw_product in (None, ''):
+        raise ShopBarcodeError('Each label needs product_id', 400,
+                               'product_required')
+    try:
+        product_id = int(raw_product)
+    except (TypeError, ValueError):
+        raise ShopBarcodeError('Invalid product_id', 400, 'invalid_product')
+    product = ShopProduct.query.get(product_id)
+    if product is None:
+        raise ShopBarcodeError('Product not found', 404, 'product_not_found')
+
+    variant = None
+    raw_variant = entry.get('variant_id')
+    if raw_variant not in (None, ''):
+        try:
+            variant_id = int(raw_variant)
+        except (TypeError, ValueError):
+            raise ShopBarcodeError('Invalid variant_id', 400, 'invalid_variant')
+        variant = ShopProductVariant.query.get(variant_id)
+        if variant is None or variant.product_id != product.id:
+            raise ShopBarcodeError('Variant not found for that product', 404,
+                                   'variant_not_found')
+    if variant is None and product.has_variants:
+        raise ShopBarcodeError(
+            f'{product.name} has variations — pick the exact variation to '
+            'label.', 400, 'variant_required')
+    return product, variant, variant if variant is not None else product
+
+
+def _label_payload(product, variant, target, copies):
+    if variant is not None:
+        attributes = variant.attributes or {}
+    else:
+        attributes = {
+            av.attribute.name if av.attribute else av.attribute_id: av.value
+            for av in product.attribute_values
+        }
+    display_name = (f'{product.name} — {variant.name}' if variant is not None
+                    else product.name)
+    return {
+        'product_id': product.id,
+        'product': product.name,
+        'category_id': product.category_id,
+        'category': product.category.name if product.category else None,
+        'brand_id': product.brand_id,
+        'brand': product.brand.name if product.brand else None,
+        'variant_id': variant.id if variant is not None else None,
+        'variant': variant.name if variant is not None else None,
+        'name': display_name,
+        'sku': target.sku,
+        'barcode': target.barcode,
+        'barcode_format': target.barcode_format,
+        'barcode_type': target.barcode_type or 'external',
+        'attributes': attributes,
+        'attribute_text': ' · '.join(
+            f'{key}: {value}' for key, value in (attributes or {}).items()),
+        'copies': copies,
+    }
+
+
+@bp.post('/barcode-labels')
+@require_any_permission('shop.products.view', 'shop.inventory.view')
+def barcode_labels():
+    """Resolve a selection into printable label rows.
+
+    The browser never invents a barcode: it sends product/variant ids, mode
+    and copy counts, and the backend returns the canonical identifier for
+    each sellable variation. ``mode=unit`` prints one label per unit currently
+    on hand, ``mode=variation`` one per variation, ``mode=custom`` the copies
+    the operator asked for. Missing codes are only generated when the caller
+    also holds ``shop.products.edit`` and opted in with
+    ``generate_missing`` — a sales user cannot mint codes by printing.
+    """
+    data = parse_json()
+    entries = data.get('items') or []
+    if not isinstance(entries, list) or not entries:
+        return json_error('Select at least one variation to label', 400,
+                          'items_required')
+    mode = data.get('mode') or 'variation'
+    if mode not in LABEL_MODES:
+        return json_error(f'mode must be one of {", ".join(LABEL_MODES)}', 400,
+                          'invalid_mode')
+    generate_missing = bool(data.get('generate_missing'))
+    user = current_user()
+    if generate_missing and not user.has_permission('shop.products.edit'):
+        return json_error('You cannot generate barcodes', 403,
+                          'forbidden')
+
+    branch = None
+    if mode == 'unit':
+        try:
+            # A branch user labels their own shelf; a super admin without a
+            # pinned branch labels everything currently on hand.
+            branch = resolve_branch(data.get('branch_id'), required=False)
+        except ShopStockError as error:
+            return json_error(error.message, error.status, error.code)
+
+    try:
+        rows = []
+        total = 0
+        generated = 0
+        missing = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ShopBarcodeError('Each label selection must be an object',
+                                       400, 'invalid_line')
+            product, variant, target = _label_target(entry)
+            if not target.barcode and generate_missing:
+                if variant is not None:
+                    register_generated_barcode(
+                        variant, is_product=False, created_by=user.id)
+                else:
+                    register_generated_barcode(
+                        product, is_product=True, created_by=user.id)
+                generated += 1
+            if not target.barcode:
+                missing.append({'product_id': product.id,
+                                'variant_id': variant.id if variant else None,
+                                'sku': target.sku})
+                continue
+
+            if mode == 'unit':
+                from ...models import ShopInventoryBalance
+                q = ShopInventoryBalance.query.filter_by(
+                    product_id=product.id,
+                    variant_id=variant.id if variant is not None else None)
+                if branch is not None:
+                    q = q.filter_by(branch_id=branch.id)
+                copies = sum(int(b.quantity or 0) for b in q.all())
+            elif mode == 'variation':
+                copies = 1
+            else:
+                try:
+                    copies = int(entry.get('copies') or 1)
+                except (TypeError, ValueError):
+                    raise ShopBarcodeError('Copies must be a number', 400,
+                                           'invalid_copies')
+            copies = max(0, min(copies, MAX_LABELS))
+            total += copies
+            if total > MAX_LABELS:
+                raise ShopBarcodeError(
+                    f'A single print run is limited to {MAX_LABELS} labels',
+                    400, 'too_many_labels')
+            if copies:
+                rows.append(_label_payload(product, variant, target, copies))
+
+        if missing:
+            db.session.rollback()
+            return jsonify({
+                'error': 'Some selected variations have no barcode yet',
+                'code': 'barcode_missing',
+                'missing': missing,
+            }), 409
+        if generated:
+            db.session.commit()
+            audit('shop_barcode_labels_generated', 'shop_barcode_identifier',
+                  None, new_value={'count': generated})
+        return jsonify({'labels': rows, 'label_count': total,
+                        'mode': mode, 'generated': generated})
+    except ShopStockError as error:
+        db.session.rollback()
+        return json_error(error.message, error.status, error.code)
+
+
+@bp.get('/barcode-labels')
+@require_any_permission('shop.products.view', 'shop.inventory.view')
+def barcode_label_options():
+    """Sellable variations with their identifier and on-hand quantity.
+
+    One row per variation (or per simple product), so the label screen can
+    offer "one label per variation" and "one label per unit" without loading
+    every product detail page one by one.
+    """
+    from ...models import ShopInventoryBalance
+    branch_id = request.args.get('branch_id', type=int)
+    q = (ShopProduct.query
+         .filter(ShopProduct.status == 'active')
+         .order_by(ShopProduct.name))
+    term = (request.args.get('q') or '').strip()
+    if term:
+        like = f'%{term}%'
+        q = q.filter(db.or_(
+            ShopProduct.name.ilike(like), ShopProduct.sku.ilike(like),
+            ShopProduct.barcode.ilike(like),
+            ShopProductVariant.name.ilike(like),
+            ShopProductVariant.sku.ilike(like),
+            ShopProductVariant.barcode.ilike(like),
+        )).outerjoin(ShopProductVariant,
+                     ShopProductVariant.product_id == ShopProduct.id).distinct()
+    rows = []
+    for product in q.limit(300).all():
+        variants = [v for v in product.variants if v.is_active]
+        targets = variants or [None]
+        for variant in targets:
+            target = variant if variant is not None else product
+            balance_q = ShopInventoryBalance.query.filter_by(
+                product_id=product.id, variant_id=variant.id if variant else None)
+            if branch_id:
+                balance_q = balance_q.filter_by(branch_id=branch_id)
+            on_hand = sum(int(b.quantity or 0) for b in balance_q.all())
+            rows.append({
+                **_label_payload(product, variant, target, 0),
+                'on_hand': on_hand,
+                'has_variants': bool(variants),
+            })
+    return jsonify({'items': rows, 'total': len(rows)})
