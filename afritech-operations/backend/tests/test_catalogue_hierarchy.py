@@ -350,3 +350,87 @@ class TestHierarchyPermissions:
             'category_id': category['id'],
         })
         assert r.status_code == 403, r.get_data(as_text=True)
+
+
+class TestProductEditing:
+    """Attribute values and bundle contents are editable after creation."""
+
+    def _product(self, client, hdr, **overrides):
+        body = {'name': f'Editable {_tag()}', 'selling_price': 10000}
+        body.update(overrides)
+        r = client.post('/api/shop/products', headers=hdr, json=body)
+        assert r.status_code == 201, r.get_data(as_text=True)
+        return r.get_json()['product']
+
+    def test_attributes_are_replaced_and_existing_definitions_are_reused(self, client, admin_hdr):
+        product = self._product(client, admin_hdr)
+
+        first = client.patch(f'/api/shop/products/{product["id"]}', headers=admin_hdr,
+                             json={'attributes': [
+                                 {'name': 'Colour', 'value': 'Black'},
+                                 {'name': 'Capacity', 'value': '128 GB'},
+                             ]})
+        assert first.status_code == 200, first.get_data(as_text=True)
+        saved = {row['attribute']: row['value']
+                 for row in first.get_json()['product']['attributes']}
+        assert saved == {'Colour': 'Black', 'Capacity': '128 GB'}
+
+        colour_id = next(row['attribute_id'] for row
+                         in first.get_json()['product']['attributes']
+                         if row['attribute'] == 'Colour')
+        # Sending only one row drops the other and updates the kept definition
+        # by id instead of minting a duplicate "Colour" attribute.
+        second = client.patch(f'/api/shop/products/{product["id"]}', headers=admin_hdr,
+                              json={'attributes': [
+                                  {'attribute_id': colour_id, 'value': 'Gold'},
+                              ]})
+        assert second.status_code == 200, second.get_data(as_text=True)
+        detail = client.get(f'/api/shop/products/{product["id"]}', headers=admin_hdr)
+        assert detail.status_code == 200
+        attributes = detail.get_json()['product']['attributes']
+        assert [(row['attribute_id'], row['attribute'], row['value'])
+                for row in attributes] == [(colour_id, 'Colour', 'Gold')]
+
+    def test_bundle_components_round_trip_and_can_be_cleared(self, client, admin_hdr):
+        bundle = self._product(client, admin_hdr, is_bundle=True)
+        component = self._product(client, admin_hdr, name=f'Part {_tag()}', selling_price=2500, variants=[
+            {'name': 'Black', 'selling_price': 2500},
+        ])
+        component_detail = client.get(f'/api/shop/products/{component["id"]}',
+                                      headers=admin_hdr)
+        assert component_detail.status_code == 200
+        variant = component_detail.get_json()['product']['variants'][0]
+
+        saved = client.patch(f'/api/shop/products/{bundle["id"]}', headers=admin_hdr,
+                             json={'bundle_items': [{
+                                 'component_product_id': component['id'],
+                                 'component_variant_id': variant['id'],
+                                 'quantity': 3,
+                             }]})
+        assert saved.status_code == 200, saved.get_data(as_text=True)
+        items = saved.get_json()['product']['bundle_items']
+        assert len(items) == 1
+        assert items[0]['component_product_id'] == component['id']
+        assert items[0]['component_variant_id'] == variant['id']
+        assert items[0]['component_variant'] == 'Black'
+        assert items[0]['component_sku'] == component['sku']
+        assert items[0]['quantity'] == 3
+
+        cleared = client.patch(f'/api/shop/products/{bundle["id"]}', headers=admin_hdr,
+                               json={'bundle_items': []})
+        assert cleared.status_code == 200, cleared.get_data(as_text=True)
+        assert cleared.get_json()['product']['bundle_items'] == []
+
+    def test_a_bundle_cannot_contain_itself(self, client, admin_hdr):
+        bundle = self._product(client, admin_hdr, is_bundle=True)
+        r = client.patch(f'/api/shop/products/{bundle["id"]}', headers=admin_hdr,
+                         json={'bundle_items': [{
+                             'component_product_id': bundle['id'], 'quantity': 1,
+                         }]})
+        assert r.status_code == 400, r.get_data(as_text=True)
+        assert r.get_json()['code'] == 'invalid_bundle'
+        assert 'itself' in r.get_json()['error']
+
+        detail = client.get(f'/api/shop/products/{bundle["id"]}', headers=admin_hdr)
+        assert detail.status_code == 200
+        assert detail.get_json()['product']['bundle_items'] == []

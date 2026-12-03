@@ -229,6 +229,13 @@ function CatalogInner() {
   const [editBusy, setEditBusy] = useState(false);
   const [editErr, setEditErr] = useState('');
   const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [attributeDefs, setAttributeDefs] = useState<any[]>([]);
+  const [editAttributes, setEditAttributes] = useState<any[]>([]);
+  const [bundleRows, setBundleRows] = useState<any[]>([]);
+  const [bundleQuery, setBundleQuery] = useState('');
+  const [bundleMatches, setBundleMatches] = useState<any[]>([]);
+  const [bundleSearched, setBundleSearched] = useState(false);
+  const [bundleBusy, setBundleBusy] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState<any | null>(null);
   /** Row currently running a restore, so its button can show progress. */
   const [actionBusy, setActionBusy] = useState<number | null>(null);
@@ -371,16 +378,22 @@ function CatalogInner() {
     setEditErr('');
     setEditForm({ ...emptyEditForm });
     setEditOrig({ ...emptyEditForm });
+    setEditAttributes([]);
+    setBundleRows([]);
+    setBundleQuery('');
+    setBundleMatches([]);
+    setBundleSearched(false);
     setEditOpen(true);
     setEditLoading(true);
     try {
-      const [d, c, b, t, m, s]: any[] = await Promise.all([
+      const [d, c, b, t, m, s, a]: any[] = await Promise.all([
         api(`/api/shop/products/${id}`),
         api('/api/shop/categories').catch(() => ({ items: [] })),
         api('/api/shop/brands').catch(() => ({ items: [] })),
         api('/api/shop/product-types').catch(() => ({ items: [] })),
         api('/api/shop/device-models').catch(() => ({ items: [] })),
         api('/api/shop/suppliers', { params: { per_page: 200 } }).catch(() => ({ items: [] })),
+        api('/api/shop/attributes').catch(() => ({ items: [] })),
       ]);
       const p = d?.product;
       if (!p) throw new Error('Product not found');
@@ -408,6 +421,33 @@ function CatalogInner() {
       };
       setEditForm(prefilled);
       setEditOrig(prefilled);
+      setAttributeDefs(a.items || []);
+      setEditAttributes((p.attributes || []).map((row: any) => ({
+        key: `attr-${row.attribute_id}`,
+        attribute_id: row.attribute_id ? String(row.attribute_id) : '',
+        attribute: row.attribute || '',
+        value: row.value || '',
+      })));
+      const loadedBundleRows = (p.bundle_items || []).map((row: any) => ({
+        key: `bundle-${row.id}`,
+        component_product_id: row.component_product_id,
+        component_variant_id: row.component_variant_id ? String(row.component_variant_id) : '',
+        quantity: row.quantity || 1,
+        label: row.component || row.component_sku || `Product ${row.component_product_id}`,
+        variants: [] as any[],
+        variantLabel: row.component_variant || '',
+      }));
+      // Existing components need their variation list so the select can be
+      // changed without removing and re-adding the line.
+      await Promise.all(loadedBundleRows.map(async (row: any) => {
+        try {
+          const variantData: any = await api(`/api/shop/products/${row.component_product_id}`);
+          row.variants = variantData.product?.variants || [];
+        } catch {
+          row.variants = [];
+        }
+      }));
+      setBundleRows(loadedBundleRows);
       setCats(c.items || []);
       setBrands(b.items || []);
       setProductTypes(t.items || []);
@@ -418,6 +458,86 @@ function CatalogInner() {
     } finally {
       setEditLoading(false);
     }
+  }
+
+  function addAttributeRow() {
+    const first = attributeDefs[0];
+    setEditAttributes((rows) => [...rows, {
+      key: `attr-new-${Date.now()}-${rows.length}`,
+      attribute_id: first ? String(first.id) : '__new',
+      attribute: '',
+      value: '',
+    }]);
+  }
+
+  function updateAttributeRow(key: string, patch: any) {
+    setEditAttributes((rows) => rows.map((row) => (
+      row.key === key ? { ...row, ...patch } : row)));
+  }
+
+  function removeAttributeRow(key: string) {
+    setEditAttributes((rows) => rows.filter((row) => row.key !== key));
+  }
+
+  async function searchBundleProducts() {
+    setBundleBusy(true);
+    setEditErr('');
+    try {
+      const data: any = await api('/api/shop/products', {
+        params: { q: bundleQuery || undefined, per_page: 8, status: 'active' },
+      });
+      setBundleMatches(data.items || []);
+      setBundleSearched(true);
+    } catch (err: any) {
+      setEditErr(err.message);
+      setBundleMatches([]);
+      setBundleSearched(true);
+    } finally {
+      setBundleBusy(false);
+    }
+  }
+
+  async function addBundleProduct(product: any) {
+    let variants: any[] = [];
+    try {
+      const data: any = await api(`/api/shop/products/${product.id}`);
+      variants = (data.product?.variants || []).filter((v: any) => v.is_active !== false);
+    } catch {
+      variants = [];
+    }
+    setBundleRows((rows) => [...rows, {
+      key: `bundle-new-${Date.now()}-${rows.length}`,
+      component_product_id: product.id,
+      component_variant_id: variants[0] ? String(variants[0].id) : '',
+      quantity: 1,
+      label: product.name,
+      variants,
+      variantLabel: variants[0]?.name || '',
+    }]);
+    setBundleQuery('');
+    setBundleMatches([]);
+    setBundleSearched(false);
+  }
+
+  function updateBundleRow(key: string, patch: any) {
+    setBundleRows((rows) => rows.map((row) => (
+      row.key === key ? { ...row, ...patch } : row)));
+  }
+
+  function setBundleVariant(key: string, variantId: string) {
+    setBundleRows((rows) => rows.map((row) => {
+      if (row.key !== key) return row;
+      const variant = row.variants.find((v: any) => String(v.id) === variantId);
+      return {
+        ...row,
+        component_variant_id: variantId,
+        variantLabel: variant?.name || '',
+      };
+    }));
+  }
+
+  function removeBundleRow(key: string) {
+    setBundleRows((rows) => rows.filter((row) => row.key !== key));
   }
 
   async function saveEdit(e?: React.FormEvent) {
@@ -460,6 +580,24 @@ function CatalogInner() {
         if (('selling_price' in body || 'purchase_cost' in body) && String(editForm.reason || '').trim()) {
           body.reason = String(editForm.reason).trim();
         }
+      }
+      if (canSeeCost) {
+        // The detail payload hides attributes and bundle contents from users
+        // without cost visibility, so never send them back for those users.
+        body.attributes = editAttributes
+          .filter((row) => String(row.value || '').trim()
+            && (row.attribute_id !== '__new' || String(row.attribute || '').trim()))
+          .map((row) => (row.attribute_id === '__new'
+            ? { name: String(row.attribute).trim(), value: String(row.value).trim() }
+            : { attribute_id: Number(row.attribute_id), value: String(row.value).trim() }));
+        body.bundle_items = bundleRows
+          .filter((row) => row.component_product_id)
+          .map((row) => ({
+            component_product_id: Number(row.component_product_id),
+            component_variant_id: row.component_variant_id
+              ? Number(row.component_variant_id) : undefined,
+            quantity: Math.max(1, Number(row.quantity) || 1),
+          }));
       }
       const res: any = await api(`/api/shop/products/${editId}`, { method: 'PATCH', body });
       setEditOpen(false);
@@ -1370,6 +1508,60 @@ function CatalogInner() {
               </div>
             )}
 
+            {detail.attributes !== undefined && (
+              <div className="mb-4">
+                <h6 className="fw-semibold mb-2">Attributes</h6>
+                {(detail.attributes || []).length === 0 && (
+                  <p className="small text-muted mb-0">No attributes recorded.</p>
+                )}
+                {(detail.attributes || []).length > 0 && (
+                  <div className="table-responsive">
+                    <table className="table table-sm mb-0">
+                      <thead>
+                        <tr><th scope="col">Attribute</th><th scope="col">Value</th></tr>
+                      </thead>
+                      <tbody>
+                        {(detail.attributes || []).map((row: any) => (
+                          <tr key={`${row.attribute_id}-${row.value}`}>
+                            <td>{row.attribute || row.attribute_id}</td>
+                            <td>{row.value}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {detail.is_bundle && detail.bundle_items !== undefined && (
+              <div className="mb-4">
+                <h6 className="fw-semibold mb-2">Bundle contents</h6>
+                {(detail.bundle_items || []).length === 0 && (
+                  <p className="small text-muted mb-0">No components recorded.</p>
+                )}
+                {(detail.bundle_items || []).length > 0 && (
+                  <div className="table-responsive">
+                    <table className="table table-sm mb-0">
+                      <thead>
+                        <tr><th scope="col">Component</th><th scope="col">SKU</th><th scope="col">Variation</th><th scope="col" className="text-end">Qty</th></tr>
+                      </thead>
+                      <tbody>
+                        {(detail.bundle_items || []).map((row: any) => (
+                          <tr key={row.id}>
+                            <td>{row.component || `Product ${row.component_product_id}`}</td>
+                            <td>{row.component_sku || '—'}</td>
+                            <td>{row.component_variant || '—'}</td>
+                            <td className="text-end">{row.quantity}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
             {canPriceHistory && (
               <div className="mb-3">
                 <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
@@ -1649,6 +1841,173 @@ function CatalogInner() {
                 </label>
               </div>
             </div>
+            {canSeeCost && (
+              <div className="mb-3">
+                <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                  <h6 className="fw-semibold mb-0">Attributes</h6>
+                  <button type="button" className="btn btn-sm btn-outline-secondary" onClick={addAttributeRow}>
+                    <i className="bi bi-plus-lg me-1" />Add attribute
+                  </button>
+                </div>
+                {editAttributes.length === 0 && (
+                  <p className="small text-muted mb-2">
+                    No attributes yet — add colour, capacity, condition, and so on.
+                  </p>
+                )}
+                {editAttributes.length > 0 && (
+                  <div className="table-responsive">
+                    <table className="table table-sm align-middle mb-2">
+                      <thead>
+                        <tr>
+                          <th scope="col">Attribute</th>
+                          <th scope="col">Value</th>
+                          <th scope="col" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {editAttributes.map((row) => {
+                          const isNew = row.attribute_id === '__new';
+                          return (
+                            <tr key={row.key}>
+                              <td style={{ minWidth: 180 }}>
+                                <SelectInput className="form-select-sm" value={row.attribute_id}
+                                  onChange={(e) => {
+                                    const value = e.target.value;
+                                    updateAttributeRow(row.key, {
+                                      attribute_id: value,
+                                      attribute: value === '__new' ? row.attribute : '',
+                                    });
+                                  }}>
+                                  {attributeDefs.map((attr) => (
+                                    <option key={attr.id} value={attr.id}>{attr.name}</option>
+                                  ))}
+                                  <option value="__new">New attribute…</option>
+                                </SelectInput>
+                                {isNew && (
+                                  <TextInput className="form-control-sm mt-1" value={row.attribute}
+                                    placeholder="Attribute name"
+                                    onChange={(e) => updateAttributeRow(row.key, { attribute: e.target.value })} />
+                                )}
+                              </td>
+                              <td>
+                                <TextInput className="form-control-sm" value={row.value}
+                                  placeholder="e.g. Black"
+                                  onChange={(e) => updateAttributeRow(row.key, { value: e.target.value })} />
+                              </td>
+                              <td className="text-end">
+                                <button type="button" className="btn btn-sm btn-outline-danger border-0"
+                                  aria-label={`Remove attribute ${row.attribute || row.attribute_id}`}
+                                  onClick={() => removeAttributeRow(row.key)}>
+                                  <i className="bi bi-x-lg" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+            {canSeeCost && !editForm.is_bundle && (
+              <p className="small text-muted mb-3">
+                Tick “Sold as a bundle” above to choose the products included in this bundle.
+              </p>
+            )}
+            {canSeeCost && editForm.is_bundle && (
+              <div className="mb-3">
+                <h6 className="fw-semibold mb-2">Bundle contents</h6>
+                <div className="d-flex gap-2 mb-2">
+                  <TextInput value={bundleQuery}
+                    placeholder="Search product name, SKU or barcode"
+                    onChange={(e) => setBundleQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') { e.preventDefault(); searchBundleProducts(); }
+                    }} />
+                  <button type="button" className="btn btn-outline-secondary text-nowrap"
+                    disabled={bundleBusy} onClick={searchBundleProducts}>
+                    {bundleBusy ? 'Searching…' : 'Search'}
+                  </button>
+                </div>
+                {bundleSearched && bundleMatches.length === 0 && (
+                  <div className="small text-muted mb-2">No matching products.</div>
+                )}
+                {bundleMatches.length > 0 && (
+                  <div className="list-group mb-2">
+                    {bundleMatches.filter((p) => p.id !== editId).map((p) => (
+                      <button type="button" key={p.id}
+                        className="list-group-item list-group-item-action py-2"
+                        onClick={() => addBundleProduct(p)}>
+                        <div className="d-flex justify-content-between">
+                          <span className="fw-semibold">{p.name}</span>
+                          <span className="small money">{fmtMoney(p.selling_price)}</span>
+                        </div>
+                        <div className="small text-muted">{p.sku}{p.brand ? ` · ${p.brand}` : ''}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {bundleRows.length === 0 && (
+                  <p className="small text-muted mb-2">No components yet — search above to add one.</p>
+                )}
+                {bundleRows.length > 0 && (
+                  <div className="table-responsive">
+                    <table className="table table-sm align-middle mb-0">
+                      <thead>
+                        <tr>
+                          <th scope="col">Component</th>
+                          <th scope="col" style={{ width: 190 }}>Variation</th>
+                          <th scope="col" style={{ width: 90 }}>Qty</th>
+                          <th scope="col" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {bundleRows.map((row) => (
+                          <tr key={row.key}>
+                            <td>
+                              <div className="fw-semibold">{row.label}</div>
+                              <div className="small text-muted">
+                                {row.variants.length > 0
+                                  ? `${row.variants.length} variation${row.variants.length === 1 ? '' : 's'}`
+                                  : row.variantLabel || 'No variations'}
+                              </div>
+                            </td>
+                            <td>
+                              {row.variants.length > 0 ? (
+                                <SelectInput className="form-select-sm" value={row.component_variant_id}
+                                  onChange={(e) => setBundleVariant(row.key, e.target.value)}>
+                                  <option value="">Any / product level</option>
+                                  {row.variants.map((v: any) => (
+                                    <option key={v.id} value={v.id}>{v.name}</option>
+                                  ))}
+                                </SelectInput>
+                              ) : (
+                                <span className="small text-muted">{row.variantLabel || '—'}</span>
+                              )}
+                            </td>
+                            <td>
+                              <TextInput type="number" min={1} step="1" className="form-control-sm text-end"
+                                value={row.quantity}
+                                onChange={(e) => updateBundleRow(row.key, {
+                                  quantity: Math.max(1, Number(e.target.value) || 1),
+                                })} />
+                            </td>
+                            <td className="text-end">
+                              <button type="button" className="btn btn-sm btn-outline-danger border-0"
+                                aria-label={`Remove ${row.label} from the bundle`}
+                                onClick={() => removeBundleRow(row.key)}>
+                                <i className="bi bi-x-lg" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
             <Field label="Description">
               <TextArea value={editForm.description} onChange={(e) => setE('description', e.target.value)} rows={3} />
             </Field>
