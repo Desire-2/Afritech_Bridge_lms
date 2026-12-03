@@ -27,6 +27,7 @@ from ...services.shop_inventory import (
     restore_damaged, get_balance, product_stock, stock_value,
 )
 from ...services.shop_series import next_number
+from ...services.shop_catalog import create_catalogue_product, resolve_hierarchy
 from ...services.barcode import (
     barcode_in_use, register_barcode, register_generated_barcode,
     validate_barcode,
@@ -312,6 +313,42 @@ def preview_stock_intake():
         lookup = dict(entry)
         if entry.get('barcode') and not entry.get('product_id'):
             lookup['sku'] = entry['barcode']
+        if entry.get('new_product'):
+            new_data = dict(entry['new_product'])
+            try:
+                category, product_type, brand, model = resolve_hierarchy(new_data)
+                quantity = int(entry.get('quantity') or 0)
+                unit_cost = float(entry.get('unit_cost')
+                                  or new_data.get('purchase_cost') or 0)
+            except ShopStockError as error:
+                return stock_error(error)
+            except (TypeError, ValueError):
+                return json_error('Quantities and costs must be numbers', 400,
+                                  'invalid_quantity')
+            if quantity <= 0:
+                return json_error('Received quantity must be positive', 400,
+                                  'invalid_quantity')
+            if unit_cost < 0:
+                return json_error('Unit cost cannot be negative', 400,
+                                  'invalid_cost')
+            variant_name = ((new_data.get('variant') or {}).get('name')
+                            or new_data.get('variant_name') or 'Standard')
+            lines.append({
+                'product_id': None, 'product': new_data.get('name'),
+                'variant_id': None, 'variant': variant_name,
+                'sku': None, 'barcode': new_data.get('barcode') or None,
+                'barcode_action': ('assign' if new_data.get('barcode')
+                                   else 'generate'),
+                'quantity': quantity, 'unit_cost': round(unit_cost, 4),
+                'line_cost': round(quantity * unit_cost, 2),
+                'stock_before': 0, 'new_product': True,
+                'product_type': product_type.name if product_type else None,
+                'brand': brand.name if brand else None,
+                'device_model': model.name if model else None,
+            })
+            total += quantity * unit_cost
+            units += quantity
+            continue
         try:
             product, variant = _resolve_item(lookup)
             quantity = int(entry.get('quantity') or 0)
@@ -407,7 +444,15 @@ def create_stock_intake():
             lookup = dict(entry)
             if entry.get('barcode') and not entry.get('product_id'):
                 lookup['sku'] = entry['barcode']
-            product, variant = _resolve_item(lookup)
+            if entry.get('new_product'):
+                new_data = dict(entry['new_product'])
+                new_data.setdefault('supplier_id', data.get('supplier_id'))
+                new_data.setdefault('purchase_cost', entry.get('unit_cost'))
+                product, variant = create_catalogue_product(
+                    new_data, user_id=current_user_id(),
+                    allow_shared_barcode=bool(entry.get('allow_shared_barcode')))
+            else:
+                product, variant = _resolve_item(lookup)
             quantity = int(entry.get('quantity') or 0)
             if quantity <= 0:
                 raise ShopStockError('Received quantity must be positive', 400,

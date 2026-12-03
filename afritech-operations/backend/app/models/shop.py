@@ -135,6 +135,73 @@ class ShopBrand(TimestampMixin, db.Model):
         }
 
 
+class ShopProductType(TimestampMixin, db.Model):
+    """A sellable type inside a category — e.g. Phone Cover, Charger.
+
+    Categories answer "where does this sit in the catalogue"; product types
+    answer "what kind of thing is it". Keeping them separate stops a phone
+    cover and a charger from being treated as the same product simply because
+    both sit under Phone Accessories.
+    """
+    __tablename__ = 'shop_product_types'
+
+    id = db.Column(db.Integer, primary_key=True, index=True)
+    name = db.Column(db.String(128), nullable=False, index=True)
+    code = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    category_id = db.Column(db.Integer,
+                            db.ForeignKey('shop_product_categories.id'),
+                            index=True)
+    description = db.Column(db.String(500))
+    is_active = db.Column(db.Boolean, default=True, nullable=False)
+
+    category = db.relationship('ShopProductCategory',
+                               backref='product_types')
+    products = db.relationship('ShopProduct', backref='product_type')
+
+    def to_dict(self):
+        return {
+            'id': self.id, 'name': self.name, 'code': self.code,
+            'category_id': self.category_id,
+            'category': self.category.name if self.category else None,
+            'description': self.description,
+            'is_active': self.is_active,
+            'product_count': len(self.products),
+        }
+
+
+class ShopDeviceModel(TimestampMixin, db.Model):
+    """A device model owned by one brand — e.g. Tecno → Pop 8.
+
+    Model names are not globally unique on purpose: Tecno and Infinix can both
+    ship a "Spark" model. The (brand, model) pair is the identity. Accessory
+    products link to the model they fit.
+    """
+    __tablename__ = 'shop_device_models'
+    __table_args__ = (
+        db.UniqueConstraint('brand_id', 'name',
+                            name='uq_shop_device_model_brand_name'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True, index=True)
+    brand_id = db.Column(db.Integer, db.ForeignKey('shop_brands.id'),
+                         nullable=False, index=True)
+    name = db.Column(db.String(128), nullable=False, index=True)
+    code = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    is_active = db.Column(db.Boolean, default=True, nullable=False)
+
+    brand = db.relationship('ShopBrand', backref='device_models')
+    products = db.relationship('ShopProduct', backref='device_model')
+
+    def to_dict(self):
+        return {
+            'id': self.id, 'brand_id': self.brand_id,
+            'brand': self.brand.name if self.brand else None,
+            'name': self.name, 'code': self.code,
+            'is_active': self.is_active,
+            'product_count': len(self.products),
+        }
+
+
 class ShopAttribute(TimestampMixin, db.Model):
     """Configurable attribute (Colour, Model, Capacity, Connector Type…)."""
     __tablename__ = 'shop_attributes'
@@ -210,7 +277,13 @@ class ShopProduct(TimestampMixin, db.Model):
     name = db.Column(db.String(160), nullable=False, index=True)
     description = db.Column(db.Text)
     category_id = db.Column(db.Integer, db.ForeignKey('shop_product_categories.id'), index=True)
+    product_type_id = db.Column(db.Integer,
+                                db.ForeignKey('shop_product_types.id'),
+                                index=True)
     brand_id = db.Column(db.Integer, db.ForeignKey('shop_brands.id'), index=True)
+    device_model_id = db.Column(db.Integer,
+                                db.ForeignKey('shop_device_models.id'),
+                                index=True)
     supplier_id = db.Column(db.Integer, db.ForeignKey('shop_suppliers.id'))
     unit = db.Column(db.String(32), default='pcs', nullable=False)
 
@@ -263,7 +336,17 @@ class ShopProduct(TimestampMixin, db.Model):
             'category_id': self.category_id,
             'category': self.category.name if self.category else None,
             'category_code': self.category.code if self.category else None,
+            'product_type_id': self.product_type_id,
+            'product_type': (self.product_type.name
+                             if self.product_type else None),
+            'product_type_code': (self.product_type.code
+                                  if self.product_type else None),
             'brand_id': self.brand_id, 'brand': self.brand.name if self.brand else None,
+            'device_model_id': self.device_model_id,
+            'device_model': (self.device_model.name
+                             if self.device_model else None),
+            'model': (self.device_model.name
+                      if self.device_model else None),
             'supplier_id': self.supplier_id,
             'supplier': self.supplier.company_name if self.supplier else None,
             'unit': self.unit,
@@ -322,10 +405,20 @@ class ShopProductVariant(TimestampMixin, db.Model):
     image_path = db.Column(db.String(255))
 
     @property
+    def price_configured(self):
+        """A sellable variation must carry its own price.
+
+        The parent price is deliberately *not* a fallback here. A missing
+        variation price is incomplete catalogue data, not permission to charge
+        whatever another row happens to cost.
+        """
+        return self.selling_price is not None and float(self.selling_price) >= 0
+
+    @property
     def effective_price(self):
         if self.selling_price is not None:
             return float(self.selling_price)
-        return float(self.product.selling_price or 0) if self.product else 0.0
+        return None
 
     @property
     def effective_cost(self):
@@ -343,6 +436,7 @@ class ShopProductVariant(TimestampMixin, db.Model):
             'barcode_type': self.barcode_type, 'name': self.name,
             'attributes': self.attributes or {},
             'selling_price': self.effective_price,
+            'price_configured': self.price_configured,
             'is_active': self.is_active, 'sort_order': self.sort_order,
             'image_path': self.image_path,
             'is_serialized': self.product.is_serialized if self.product else False,
@@ -502,7 +596,7 @@ class ShopBarcodeIdentifier(TimestampMixin, db.Model):
     """
     __tablename__ = 'shop_barcode_identifiers'
 
-    id = db.Column(db.Integer, primary_key=True)
+    id = db.Column(db.Integer, primary_key=True, index=True)
     barcode = db.Column(db.String(64), unique=True, nullable=False, index=True)
     barcode_format = db.Column(db.String(32))
     barcode_type = db.Column(db.String(16), default='internal', nullable=False)

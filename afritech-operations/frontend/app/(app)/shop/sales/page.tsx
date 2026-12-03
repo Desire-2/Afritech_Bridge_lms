@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useFetch, todayIso, yearAgoIso } from '@/lib/use-fetch';
 import { api, can, fmtMoney, fmtDateTime } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -33,6 +33,9 @@ export default function ShopSalesPage() {
   const canCreateReturn = can(user, P.shopReturnsCreate);
   const canReview = can(user, P.shopReturnsApprove) || can(user, P.shopSalesRefund);
   const canReceive = can(user, P.shopReturnsCreate) || can(user, P.shopReturnsApprove);
+
+  const { data: methods } = useFetch('/api/shop/payment-methods', []);
+  const paymentMethods: any[] = methods?.payment_methods || [];
 
   const [tab, setTab] = useState<Tab>(canSales ? 'sales' : 'returns');
 
@@ -148,6 +151,156 @@ export default function ShopSalesPage() {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectErr, setRejectErr] = useState('');
   const [rejectBusy, setRejectBusy] = useState(false);
+  const [refundMethodId, setRefundMethodId] = useState('');
+  const [exchangeMethodId, setExchangeMethodId] = useState('');
+  const [exchangeItems, setExchangeItems] = useState<any[]>([]);
+  const [exQuery, setExQuery] = useState('');
+  const [exResults, setExResults] = useState<any[]>([]);
+  const [exSearching, setExSearching] = useState(false);
+  const [exSearched, setExSearched] = useState(false);
+  const [approveErr, setApproveErr] = useState('');
+  const [approveBusy, setApproveBusy] = useState(false);
+
+  useEffect(() => {
+    if (!methods || paymentMethods.length === 0) return;
+    const cash = paymentMethods.find((m: any) => m.code === 'cash') || paymentMethods[0];
+    setRefundMethodId((v) => v || String(cash.id));
+    setExchangeMethodId((v) => v || String(cash.id));
+  }, [methods]);
+
+  function openApprove(row: any) {
+    setApproveFor(row);
+    setApproveErr('');
+    setExchangeItems([]);
+    setExQuery('');
+    setExResults([]);
+    setExSearched(false);
+  }
+
+  function closeApprove() {
+    setApproveFor(null);
+    setApproveErr('');
+    setExchangeItems([]);
+    setExResults([]);
+    setExSearched(false);
+  }
+
+  async function searchExchangeProducts() {
+    setExSearching(true);
+    setApproveErr('');
+    try {
+      const d: any = await api('/api/shop/products', {
+        params: { q: exQuery || undefined, per_page: 8 },
+      });
+      setExResults(d.items || []);
+      setExSearched(true);
+    } catch (err: any) {
+      setApproveErr(err.message);
+      setExResults([]);
+      setExSearched(true);
+    } finally {
+      setExSearching(false);
+    }
+  }
+
+  async function addExchangeProduct(p: any) {
+    setApproveErr('');
+    let variants: any[] = [];
+    try {
+      const d: any = await api(`/api/shop/products/${p.id}`);
+      variants = (d.product?.variants || []).filter((v: any) => v.is_active !== false);
+    } catch {
+      variants = [];
+    }
+    const variant = variants[0] || null;
+    const price = Number(
+      (variant && variant.selling_price != null ? variant.selling_price : p.selling_price) || 0);
+    setExchangeItems((prev) => [...prev, {
+      key: `${p.id}-${variant?.id || 'single'}-${Date.now()}`,
+      product_id: p.id,
+      name: p.name,
+      variants,
+      variant_id: variant ? String(variant.id) : '',
+      quantity: 1,
+      unit_price: price,
+      available: variant?.available ?? p.available ?? null,
+    }]);
+    setExQuery('');
+    setExResults([]);
+    setExSearched(false);
+  }
+
+  function updateExchange(key: string, patch: any) {
+    setExchangeItems((prev) => prev.map((it) => (
+      it.key === key ? { ...it, ...patch } : it)));
+  }
+
+  function setExchangeVariant(key: string, variantId: string) {
+    setExchangeItems((prev) => prev.map((it) => {
+      if (it.key !== key) return it;
+      const variant = it.variants.find((v: any) => String(v.id) === variantId) || null;
+      return {
+        ...it,
+        variant_id: variantId,
+        unit_price: Number(variant?.selling_price ?? it.unit_price) || 0,
+        available: variant?.available ?? null,
+      };
+    }));
+  }
+
+  function removeExchange(key: string) {
+    setExchangeItems((prev) => prev.filter((it) => it.key !== key));
+  }
+
+  async function submitApproval() {
+    const row = approveFor;
+    if (!row) return;
+    const body: any = { decision: 'approved' };
+    if (row.return_type === 'exchange') {
+      if (exchangeItems.length === 0) {
+        setApproveErr('Add at least one replacement item for the exchange.');
+        return;
+      }
+      const items = exchangeItems.map((it) => ({
+        product_id: it.product_id,
+        variant_id: it.variant_id ? Number(it.variant_id) : undefined,
+        quantity: Math.max(1, Number(it.quantity) || 1),
+        unit_price: Number(it.unit_price) || 0,
+      }));
+      const total = items.reduce(
+        (sum, it) => sum + it.unit_price * it.quantity, 0);
+      const credit = Number(row.refund_amount || 0);
+      const difference = total - credit;
+      const exchange: any = { items };
+      if (difference > 0.005) {
+        if (!exchangeMethodId) {
+          setApproveErr('Choose how the customer pays the difference.');
+          return;
+        }
+        exchange.payments = [{
+          amount: difference,
+          payment_method_id: Number(exchangeMethodId),
+        }];
+      } else if (difference < -0.005) {
+        body.refund_method_id = Number(refundMethodId) || undefined;
+      }
+      body.exchange = exchange;
+    } else {
+      body.refund_method_id = Number(refundMethodId) || undefined;
+    }
+    setApproveBusy(true);
+    setApproveErr('');
+    try {
+      await api(`/api/shop/returns/${row.id}/approve`, { method: 'POST', body });
+      closeApprove();
+      reloadReturns();
+      await fetchReturn(row.id);
+    } catch (err: any) {
+      setApproveErr(err.message);
+    } finally {
+      setApproveBusy(false);
+    }
+  }
 
   async function fetchReturn(id: number) {
     setRetDetailLoading(true);
@@ -310,6 +463,11 @@ export default function ShopSalesPage() {
     return true;
   }
 
+  const exchangeTotal = exchangeItems.reduce(
+    (sum, it) => sum + (Number(it.unit_price) || 0) * (Number(it.quantity) || 0), 0);
+  const exchangeCredit = Number(approveFor?.refund_amount || 0);
+  const exchangeDifference = exchangeTotal - exchangeCredit;
+
   return (
     <div>
       <PageHeader title="Sales & Returns" subtitle="Shop transactions, receipts and customer returns" />
@@ -357,11 +515,11 @@ export default function ShopSalesPage() {
                   <table className="table table-hover mb-0">
                     <thead>
                       <tr>
-                        <th>Sale</th><th>Date</th><th>Customer</th><th>Branch</th>
-                        <th className="text-end">Items</th>
-                        <th>Payment</th><th>Status</th>
-                        <th className="text-end">Total</th>
-                        {showDue && <th className="text-end">Due</th>}
+                        <th scope="col">Sale</th><th scope="col">Date</th><th scope="col">Customer</th><th scope="col">Branch</th>
+                        <th scope="col" className="text-end">Items</th>
+                        <th scope="col">Payment</th><th scope="col">Status</th>
+                        <th scope="col" className="text-end">Total</th>
+                        {showDue && <th scope="col" className="text-end">Due</th>}
                         <th />
                       </tr>
                     </thead>
@@ -435,10 +593,10 @@ export default function ShopSalesPage() {
                   <table className="table table-hover mb-0">
                     <thead>
                       <tr>
-                        <th>Return</th><th>Sale</th><th>Date</th><th>Type</th><th>Customer</th>
-                        <th>Status</th>
-                        {showRefund && <th className="text-end">Refund</th>}
-                        <th>Reason</th><th />
+                        <th scope="col">Return</th><th scope="col">Sale</th><th scope="col">Date</th><th scope="col">Type</th><th scope="col">Customer</th>
+                        <th scope="col">Status</th>
+                        {showRefund && <th scope="col" className="text-end">Refund</th>}
+                        <th scope="col">Reason</th><th />
                       </tr>
                     </thead>
                     <tbody>
@@ -508,12 +666,12 @@ export default function ShopSalesPage() {
                 <table className="table table-sm table-hover mb-0">
                   <thead>
                     <tr>
-                      <th>Product</th><th>SKU</th><th className="text-end">Qty</th>
-                      <th className="text-end">Unit price</th>
-                      {saleItemMoney && <th className="text-end">Discount</th>}
-                      {saleItemMoney && <th className="text-end">Tax</th>}
-                      {saleItemMoney && <th className="text-end">Line total</th>}
-                      <th>Serials</th><th className="text-end">Returned</th>
+                      <th scope="col">Product</th><th scope="col">SKU</th><th scope="col" className="text-end">Qty</th>
+                      <th scope="col" className="text-end">Unit price</th>
+                      {saleItemMoney && <th scope="col" className="text-end">Discount</th>}
+                      {saleItemMoney && <th scope="col" className="text-end">Tax</th>}
+                      {saleItemMoney && <th scope="col" className="text-end">Line total</th>}
+                      <th scope="col">Serials</th><th scope="col" className="text-end">Returned</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -563,7 +721,7 @@ export default function ShopSalesPage() {
                     <div className="table-responsive">
                       <table className="table table-sm mb-0">
                         <thead>
-                          <tr><th>Method</th><th>Reference</th><th>Paid</th><th>Status</th><th className="text-end">Amount</th></tr>
+                          <tr><th scope="col">Method</th><th scope="col">Reference</th><th scope="col">Paid</th><th scope="col">Status</th><th scope="col" className="text-end">Amount</th></tr>
                         </thead>
                         <tbody>
                           {(saleDetail.payments || []).map((p: any) => (
@@ -620,7 +778,7 @@ export default function ShopSalesPage() {
             </div>
             <table className="table table-sm mb-3">
               <thead>
-                <tr><th>Item</th><th className="text-end">Qty</th><th className="text-end">Unit price</th><th className="text-end">Line total</th></tr>
+                <tr><th scope="col">Item</th><th scope="col" className="text-end">Qty</th><th scope="col" className="text-end">Unit price</th><th scope="col" className="text-end">Line total</th></tr>
               </thead>
               <tbody>
                 {(receipt.items || []).map((it: any) => (
@@ -668,7 +826,7 @@ export default function ShopSalesPage() {
               <>
                 <button className="btn btn-outline-danger" disabled={busy}
                   onClick={() => { setRejectErr(''); setRejectReason(''); setRejectFor(retDetail); }}>Reject</button>
-                <button className="btn btn-success" disabled={busy} onClick={() => setApproveFor(retDetail)}>Approve</button>
+                <button className="btn btn-success" disabled={busy} onClick={() => openApprove(retDetail)}>Approve</button>
               </>
             )}
           </>
@@ -702,11 +860,11 @@ export default function ShopSalesPage() {
                 <table className="table table-sm table-hover mb-0">
                   <thead>
                     <tr>
-                      <th>Product</th><th>SKU</th><th className="text-end">Qty</th>
-                      <th>Condition</th><th>Restock</th>
-                      {retShowMoney && <th className="text-end">Unit price</th>}
-                      {retShowMoney && <th className="text-end">Line total</th>}
-                      <th>Serial</th>
+                      <th scope="col">Product</th><th scope="col">SKU</th><th scope="col" className="text-end">Qty</th>
+                      <th scope="col">Condition</th><th scope="col">Restock</th>
+                      {retShowMoney && <th scope="col" className="text-end">Unit price</th>}
+                      {retShowMoney && <th scope="col" className="text-end">Line total</th>}
+                      <th scope="col">Serial</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -768,6 +926,9 @@ export default function ShopSalesPage() {
               <SelectInput value={nType} onChange={(e) => setNType(e.target.value)}>
                 <option value="refund">Refund</option>
                 <option value="exchange">Exchange</option>
+                <option value="replacement">Replacement</option>
+                <option value="repair">Repair</option>
+                <option value="store_credit">Store credit</option>
               </SelectInput>
             </Field>
           </div>
@@ -870,10 +1031,159 @@ export default function ShopSalesPage() {
         onConfirm={confirmCancel}
         onClose={() => setCancelling(null)} />
 
-      <ConfirmDialog show={!!approveFor} title="Approve return" danger={false} confirmLabel="Approve"
-        message={`Approve ${approveFor?.return_number} against ${approveFor?.sale_number}? This books the refund and updates stock.`}
-        onConfirm={() => approveFor && returnAction(approveFor.id, `/api/shop/returns/${approveFor.id}/approve`, { decision: 'approved' })}
-        onClose={() => setApproveFor(null)} />
+      <Modal show={!!approveFor} size="xl"
+        title={approveFor ? `Approve ${approveFor.return_number}` : 'Approve return'}
+        onClose={closeApprove}
+        footer={
+          <>
+            <button className="btn btn-outline-secondary" disabled={approveBusy} onClick={closeApprove}>Cancel</button>
+            <button className="btn btn-success" disabled={approveBusy} onClick={submitApproval}>
+              {approveBusy ? 'Approving…' : 'Approve'}
+            </button>
+          </>
+        }>
+        {approveErr && <div className="alert alert-danger py-2 small">{approveErr}</div>}
+        <p className="small text-muted">
+          Approving {approveFor?.return_number} against {approveFor?.sale_number} books the
+          refund, returns stock and records who approved it.
+        </p>
+
+        {approveFor?.return_type === 'exchange' && (
+          <div className="mb-3">
+            <h6 className="fw-semibold">Replacement items</h6>
+            <Field label="Find a product" htmlFor="exchange-search">
+              <div className="d-flex gap-2">
+                <TextInput id="exchange-search" value={exQuery}
+                  onChange={(e) => setExQuery(e.target.value)}
+                  placeholder="Search name, SKU or barcode"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') { e.preventDefault(); searchExchangeProducts(); }
+                  }} />
+                <button type="button" className="btn btn-outline-secondary text-nowrap"
+                  disabled={exSearching} onClick={searchExchangeProducts}>
+                  {exSearching ? 'Searching…' : 'Search'}
+                </button>
+              </div>
+            </Field>
+            {exSearching && <Loading />}
+            {!exSearching && exSearched && exResults.length === 0 && (
+              <div className="small text-muted">No matching products.</div>
+            )}
+            {exResults.length > 0 && (
+              <div className="list-group mb-3">
+                {exResults.map((p: any) => (
+                  <button type="button" key={p.id}
+                    className="list-group-item list-group-item-action py-2"
+                    onClick={() => addExchangeProduct(p)}>
+                    <div className="d-flex justify-content-between">
+                      <span className="fw-semibold">{p.name}</span>
+                      <span className="small money">{fmtMoney(p.selling_price)}</span>
+                    </div>
+                    <div className="small text-muted">{p.sku}{p.brand ? ` · ${p.brand}` : ''}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {exchangeItems.length > 0 && (
+              <div className="table-responsive">
+                <table className="table table-sm align-middle">
+                  <thead>
+                    <tr>
+                      <th scope="col">Item</th>
+                      <th scope="col" style={{ width: 180 }}>Variation</th>
+                      <th scope="col" style={{ width: 90 }}>Qty</th>
+                      <th scope="col" style={{ width: 130 }}>Unit price</th>
+                      <th scope="col" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {exchangeItems.map((it) => (
+                      <tr key={it.key}>
+                        <td>
+                          <div className="fw-semibold">{it.name}</div>
+                          {it.available != null && (
+                            <div className="small text-muted">{it.available} on hand</div>
+                          )}
+                        </td>
+                        <td>
+                          {it.variants.length > 0 ? (
+                            <SelectInput className="form-select-sm" value={it.variant_id}
+                              onChange={(e) => setExchangeVariant(it.key, e.target.value)}>
+                              {it.variants.map((v: any) => (
+                                <option key={v.id} value={v.id}>{v.name}</option>
+                              ))}
+                            </SelectInput>
+                          ) : (
+                            <span className="small text-muted">Single item</span>
+                          )}
+                        </td>
+                        <td>
+                          <TextInput type="number" min={1} className="form-control-sm text-end"
+                            value={it.quantity}
+                            onChange={(e) => updateExchange(it.key, {
+                              quantity: Math.max(1, Number(e.target.value) || 1),
+                            })} />
+                        </td>
+                        <td>
+                          <TextInput type="number" min={0} step="any" className="form-control-sm text-end money"
+                            value={it.unit_price}
+                            onChange={(e) => updateExchange(it.key, {
+                              unit_price: Number(e.target.value) || 0,
+                            })} />
+                        </td>
+                        <td className="text-end">
+                          <button type="button" className="btn btn-sm btn-outline-danger border-0"
+                            aria-label={`Remove ${it.name}`} onClick={() => removeExchange(it.key)}>
+                            <i className="bi bi-x-lg" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="d-flex justify-content-between small">
+              <span className="text-muted">Replacement total</span>
+              <span className="money">{fmtMoney(exchangeTotal)}</span>
+            </div>
+            <div className="d-flex justify-content-between small">
+              <span className="text-muted">Return credit</span>
+              <span className="money">−{fmtMoney(exchangeCredit)}</span>
+            </div>
+            <div className="d-flex justify-content-between fw-semibold">
+              <span>{exchangeDifference >= 0 ? 'Customer pays' : 'Refund due'}</span>
+              <span className="money">{fmtMoney(Math.abs(exchangeDifference))}</span>
+            </div>
+          </div>
+        )}
+
+        <Field label="Refund method"
+          hint="Used for cash back, or for the credit when a replacement costs less than the return."
+          htmlFor="return-refund-method">
+          <SelectInput id="return-refund-method" value={refundMethodId}
+            onChange={(e) => setRefundMethodId(e.target.value)}>
+            <option value="">Default (cash)</option>
+            {paymentMethods.map((m: any) => (
+              <option key={m.id} value={m.id}>{m.name}</option>
+            ))}
+          </SelectInput>
+        </Field>
+
+        {approveFor?.return_type === 'exchange' && exchangeDifference > 0.005 && (
+          <Field label="Payment method for the difference" htmlFor="return-exchange-method">
+            <SelectInput id="return-exchange-method" value={exchangeMethodId}
+              onChange={(e) => setExchangeMethodId(e.target.value)}>
+              <option value="">Choose a method</option>
+              {paymentMethods.map((m: any) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </SelectInput>
+          </Field>
+        )}
+      </Modal>
 
       <ConfirmDialog show={!!receiveFor} title="Receive return" danger={false} confirmLabel="Receive"
         message={`Mark the items for ${receiveFor?.return_number} as physically received at the counter?`}

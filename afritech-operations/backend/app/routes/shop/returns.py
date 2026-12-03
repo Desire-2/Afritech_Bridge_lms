@@ -466,6 +466,13 @@ def _create_exchange_sale(row, original, payload):
     payments = payload.get('payments') or []
     if payments:
         _apply_payments(sale, payments, payload)
+        # The returned goods settle the rest of the exchange. Without this the
+        # replacement sale would look like it still owes the trade-in value,
+        # even though the customer only paid the difference at the counter.
+        applied = min(trade_in, max(total - _money(sale.amount_paid), _money(0)))
+        if applied > 0:
+            sale.amount_paid = _money(sale.amount_paid) + applied
+            sale.amount_due = _money(max(total - sale.amount_paid, 0))
     elif total <= trade_in:
         # Covered by the value of the returned goods — nothing more to pay.
         sale.amount_paid = total

@@ -8,11 +8,13 @@ import { P } from '@/lib/permissions';
 import { PageHeader, Loading, ErrorAlert, EmptyState, Modal, Badge, ConfirmDialog } from '@/components/ui';
 import { Field, TextInput, SelectInput, TextArea } from '@/components/form';
 
-type Kind = 'categories' | 'brands' | 'attributes';
+type Kind = 'categories' | 'product-types' | 'brands' | 'device-models' | 'attributes';
 
 const KINDS: Record<Kind, { label: string; base: string; noun: string }> = {
   categories: { label: 'Categories', base: '/api/shop/categories', noun: 'category' },
+  'product-types': { label: 'Product types', base: '/api/shop/product-types', noun: 'product type' },
   brands: { label: 'Brands', base: '/api/shop/brands', noun: 'brand' },
+  'device-models': { label: 'Device models', base: '/api/shop/device-models', noun: 'device model' },
   attributes: { label: 'Attributes', base: '/api/shop/attributes', noun: 'attribute' },
 };
 
@@ -20,7 +22,10 @@ type ConfirmState = { title: string; message: string; run: () => Promise<void> }
 type FormError = { message: string; code?: string } | null;
 type Flash = { tone: 'ok' | 'error'; text: string } | null;
 
-const emptyForm = { name: '', code: '', parent_id: '', description: '', sort_order: '' };
+const emptyForm = {
+  name: '', code: '', parent_id: '', category_id: '', brand_id: '',
+  description: '', sort_order: '',
+};
 
 function errText(err: any) {
   return err?.message || 'The request could not be completed.';
@@ -57,9 +62,15 @@ export default function ShopTaxonomyPage() {
   const [tab, setTab] = useState<Kind>('categories');
   const cats = useFetch('/api/shop/categories');
   const brands = useFetch('/api/shop/brands');
+  const types = useFetch('/api/shop/product-types');
+  const models = useFetch('/api/shop/device-models');
   const attrs = useFetch('/api/shop/attributes');
   const lists: Record<Kind, { data: any; error: string; loading: boolean; reload: () => void }> = {
-    categories: cats, brands, attributes: attrs,
+    categories: cats,
+    'product-types': types,
+    brands,
+    'device-models': models,
+    attributes: attrs,
   };
   const list = lists[tab];
 
@@ -94,6 +105,8 @@ export default function ShopTaxonomyPage() {
       name: row.name || '',
       code: row.code || '',
       parent_id: row.parent_id != null ? String(row.parent_id) : '',
+      category_id: row.category_id != null ? String(row.category_id) : '',
+      brand_id: row.brand_id != null ? String(row.brand_id) : '',
       description: row.description || '',
       sort_order: row.sort_order != null ? String(row.sort_order) : '',
     });
@@ -110,11 +123,25 @@ export default function ShopTaxonomyPage() {
     setFormErr(null);
     try {
       const meta = KINDS[modalKind];
-      const body: any = { name: form.name, code: form.code };
+      if (modalKind === 'device-models' && !form.brand_id) {
+        setFormErr({ message: 'Choose the brand this model belongs to.' });
+        return;
+      }
+      const body: any = { name: form.name };
+      // The backend mints a stable code when one is not supplied, so the UI
+      // never forces an operator to invent one while typing a new record.
+      if (form.code.trim()) body.code = form.code.trim();
       if (modalKind === 'categories') {
         body.parent_id = form.parent_id ? Number(form.parent_id) : null;
         body.description = form.description || null;
         body.sort_order = form.sort_order === '' ? 0 : Number(form.sort_order);
+      }
+      if (modalKind === 'product-types') {
+        body.category_id = form.category_id ? Number(form.category_id) : null;
+        body.description = form.description || null;
+      }
+      if (modalKind === 'device-models') {
+        body.brand_id = form.brand_id ? Number(form.brand_id) : null;
       }
       if (editing) {
         await api(`${meta.base}/${editing.id}`, { method: 'PATCH', body });
@@ -171,7 +198,7 @@ export default function ShopTaxonomyPage() {
 
   return (
     <div>
-      <PageHeader title="Catalogue Setup" subtitle="Manage the categories, brands and attributes that organise shop products" />
+      <PageHeader title="Catalogue Setup" subtitle="Manage categories, product types, brands, device models and attributes used across the shop" />
 
       <ul className="nav nav-pills mb-3">
         {(Object.keys(KINDS) as Kind[]).map((key) => (
@@ -192,7 +219,9 @@ export default function ShopTaxonomyPage() {
       <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <p className="small text-muted mb-0">
           {tab === 'categories' && 'Categories group products for browsing and reporting. Nested under a parent when needed.'}
+          {tab === 'product-types' && 'Product types say what an item is — charger, cover, handset — and can be narrowed to one category.'}
           {tab === 'brands' && 'Brands label products across the catalogue and POS.'}
+          {tab === 'device-models' && 'Device models belong to one brand, for example Tecno → Pop 8. Names may repeat across brands.'}
           {tab === 'attributes' && 'Attributes describe configurable product traits such as colour or capacity.'}
         </p>
         {canCreate && (
@@ -215,20 +244,32 @@ export default function ShopTaxonomyPage() {
               <thead>
                 {tab === 'categories' && (
                   <tr>
-                    <th>Name</th><th>Code</th><th>Parent</th>
-                    <th className="text-end">Products</th><th className="text-end">Sort</th>
-                    <th>Status</th><th />
+                    <th scope="col">Name</th><th scope="col">Code</th><th scope="col">Parent</th>
+                    <th scope="col" className="text-end">Products</th><th scope="col" className="text-end">Sort</th>
+                    <th scope="col">Status</th><th />
+                  </tr>
+                )}
+                {tab === 'product-types' && (
+                  <tr>
+                    <th scope="col">Name</th><th scope="col">Code</th><th scope="col">Category</th>
+                    <th scope="col" className="text-end">Products</th><th scope="col">Status</th><th />
                   </tr>
                 )}
                 {tab === 'brands' && (
                   <tr>
-                    <th>Name</th><th>Code</th><th className="text-end">Products</th>
-                    <th>Status</th><th />
+                    <th scope="col">Name</th><th scope="col">Code</th><th scope="col" className="text-end">Products</th>
+                    <th scope="col">Status</th><th />
+                  </tr>
+                )}
+                {tab === 'device-models' && (
+                  <tr>
+                    <th scope="col">Model</th><th scope="col">Code</th><th scope="col">Brand</th>
+                    <th scope="col" className="text-end">Products</th><th scope="col">Status</th><th />
                   </tr>
                 )}
                 {tab === 'attributes' && (
                   <tr>
-                    <th>Name</th><th>Code</th><th>Status</th><th />
+                    <th scope="col">Name</th><th scope="col">Code</th><th scope="col">Status</th><th />
                   </tr>
                 )}
               </thead>
@@ -238,7 +279,10 @@ export default function ShopTaxonomyPage() {
                     <td className="fw-semibold">{row.name}</td>
                     <td className="font-monospace">{row.code}</td>
                     {tab === 'categories' && <td>{row.parent || '—'}</td>}
-                    {(tab === 'categories' || tab === 'brands') && (
+                    {tab === 'product-types' && <td>{row.category || 'Any category'}</td>}
+                    {tab === 'device-models' && <td>{row.brand || '—'}</td>}
+                    {(tab === 'categories' || tab === 'product-types'
+                      || tab === 'brands' || tab === 'device-models') && (
                       <td className="text-end">{row.product_count ?? 0}</td>
                     )}
                     {tab === 'categories' && <td className="text-end">{row.sort_order ?? 0}</td>}
@@ -278,8 +322,8 @@ export default function ShopTaxonomyPage() {
               <Field label="Name" required><TextInput value={form.name} onChange={(e) => set('name', e.target.value)} required /></Field>
             </div>
             <div className="col-md-6">
-              <Field label="Code" required hint="Unique identifier used in imports and reports">
-                <TextInput value={form.code} onChange={(e) => set('code', e.target.value)} required />
+              <Field label="Code" hint="Leave blank to generate a stable unique code">
+                <TextInput value={form.code} onChange={(e) => set('code', e.target.value)} />
               </Field>
             </div>
           </div>
@@ -296,6 +340,25 @@ export default function ShopTaxonomyPage() {
                 <TextInput type="number" value={form.sort_order} onChange={(e) => set('sort_order', e.target.value)} />
               </Field>
             </>
+          )}
+          {modalKind === 'product-types' && (
+            <>
+              <Field label="Category" hint="Leave blank when the type applies to every category">
+                <SelectInput value={form.category_id} onChange={(e) => set('category_id', e.target.value)}>
+                  <option value="">Any category</option>
+                  {(cats.data?.items || []).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </SelectInput>
+              </Field>
+              <Field label="Description"><TextArea value={form.description} onChange={(e) => set('description', e.target.value)} rows={2} /></Field>
+            </>
+          )}
+          {modalKind === 'device-models' && (
+            <Field label="Brand" required>
+              <SelectInput value={form.brand_id} onChange={(e) => set('brand_id', e.target.value)} required>
+                <option value="">Choose a brand</option>
+                {(brands.data?.items || []).map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </SelectInput>
+            </Field>
           )}
         </form>
       </Modal>

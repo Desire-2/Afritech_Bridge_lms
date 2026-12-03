@@ -34,11 +34,12 @@ type PreviewLine = {
   variant: string | null;
   sku: string;
   barcode: string | null;
-  barcode_action: 'reuse' | 'generate';
+  barcode_action: 'reuse' | 'generate' | 'assign';
   quantity: number;
   unit_cost: number;
   line_cost: number;
   stock_before: number;
+  new_product?: boolean;
 };
 
 const keyOf = (row: Variation) => `${row.product_id}:${row.variant_id ?? 0}`;
@@ -70,6 +71,15 @@ export default function BulkStockIntakePage() {
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<any | null>(null);
+  const [newItems, setNewItems] = useState<any[]>([]);
+  const [hierarchy, setHierarchy] = useState<{
+    categories: any[]; types: any[]; brands: any[]; models: any[];
+  }>({ categories: [], types: [], brands: [], models: [] });
+  const [draft, setDraft] = useState<any>({
+    name: '', category_id: '', product_type_id: '', brand_id: '',
+    device_model_id: '', selling_price: '', barcode: '', variant_name: 'Standard',
+    quantity: '1', unit_cost: '',
+  });
 
   const { data, error: loadError, loading, reload } = useFetch<any>(
     canReceive ? '/api/shop/barcode-labels' : '',
@@ -98,6 +108,18 @@ export default function BulkStockIntakePage() {
         const d: any = await api('/api/shop/suppliers', { params: { per_page: 100, active: 'true' } });
         setSuppliers(d.items || []);
       } catch { setSuppliers([]); }
+      try {
+        const [c, t, b, m]: any[] = await Promise.all([
+          api('/api/shop/categories'),
+          api('/api/shop/product-types'),
+          api('/api/shop/brands'),
+          api('/api/shop/device-models'),
+        ]);
+        setHierarchy({
+          categories: c.items || [], types: t.items || [],
+          brands: b.items || [], models: m.items || [],
+        });
+      } catch { /* the new-model panel stays hidden without options */ }
     })();
   }, [canReceive]);
 
@@ -143,11 +165,17 @@ export default function BulkStockIntakePage() {
     const state = lines[keyOf(row)] || { quantity: '1', unit_cost: '' };
     return { row, state, quantity: Number(state.quantity || 0), cost: Number(state.unit_cost || 0) };
   });
-  const units = stepTwo.reduce((sum, l) => sum + (l.quantity > 0 ? l.quantity : 0), 0);
-  const total = stepTwo.reduce((sum, l) => sum + Math.max(0, l.quantity) * (l.cost || 0), 0);
+  const newTotals = newItems.map((row) => ({
+    row, quantity: Number(row.quantity || 0), cost: Number(row.unit_cost || 0),
+  }));
+  const units = stepTwo.reduce((sum, l) => sum + (l.quantity > 0 ? l.quantity : 0), 0)
+    + newTotals.reduce((sum, l) => sum + (l.quantity > 0 ? l.quantity : 0), 0);
+  const total = stepTwo.reduce((sum, l) => sum + Math.max(0, l.quantity) * (l.cost || 0), 0)
+    + newTotals.reduce((sum, l) => sum + Math.max(0, l.quantity) * (l.cost || 0), 0);
+  const lineCount = chosen.length + newItems.length;
 
   function itemsPayload() {
-    return chosen.map((row) => {
+    const existing = chosen.map((row) => {
       const state = lines[keyOf(row)] || { quantity: '1', unit_cost: '' };
       return {
         product_id: row.product_id,
@@ -156,12 +184,29 @@ export default function BulkStockIntakePage() {
         ...(state.unit_cost !== '' ? { unit_cost: Number(state.unit_cost) } : {}),
       };
     });
+    const created = newItems.map((row) => ({
+      new_product: {
+        name: row.name,
+        category_id: row.category_id ? Number(row.category_id) : null,
+        product_type_id: Number(row.product_type_id),
+        brand_id: row.brand_id ? Number(row.brand_id) : null,
+        device_model_id: Number(row.device_model_id),
+        selling_price: Number(row.selling_price),
+        purchase_cost: row.unit_cost !== '' ? Number(row.unit_cost) : undefined,
+        barcode: row.barcode || undefined,
+        variant: { name: row.variant_name || 'Standard' },
+      },
+      quantity: Number(row.quantity || 0),
+      ...(row.unit_cost !== '' ? { unit_cost: Number(row.unit_cost) } : {}),
+    }));
+    return [...existing, ...created];
   }
 
   async function goReview() {
     if (!branchId) { setError('Choose the branch receiving the stock.'); return; }
-    if (!chosen.length) { setError('Select at least one variation.'); return; }
-    if (stepTwo.some((l) => !(l.quantity > 0))) {
+    if (!lineCount) { setError('Select at least one variation or add a new model.'); return; }
+    if (stepTwo.some((l) => !(l.quantity > 0))
+        || newTotals.some((l) => !(l.quantity > 0))) {
       setError('Every selected line needs a quantity greater than zero.');
       return;
     }
@@ -207,12 +252,31 @@ export default function BulkStockIntakePage() {
   function reset() {
     setSelected({});
     setLines({});
+    setNewItems([]);
     setPreview(null);
     setResult(null);
     setNotes('');
     setStep(1);
     setError('');
     reload();
+  }
+
+  function addNewItem() {
+    if (!draft.name.trim()) { setError('Give the new product a name.'); return; }
+    if (!draft.product_type_id || !draft.device_model_id) {
+      setError('Choose a product type and device model for the new product.'); return;
+    }
+    if (!(Number(draft.quantity) > 0)) { setError('The new line needs a quantity.'); return; }
+    if (draft.selling_price === '') {
+      setError('The new variation needs its own selling price.'); return;
+    }
+    setNewItems((rows) => [...rows, { ...draft, key: `new-${Date.now()}` }]);
+    setDraft({
+      name: '', category_id: draft.category_id, product_type_id: '',
+      brand_id: draft.brand_id, device_model_id: '', selling_price: '',
+      barcode: '', variant_name: 'Standard', quantity: '1', unit_cost: '',
+    });
+    setError('');
   }
 
   if (!canReceive) {
@@ -253,7 +317,7 @@ export default function BulkStockIntakePage() {
               </div>
             ))}
             <div className="ms-auto d-flex gap-3">
-              <span className="small text-muted">Selected <b className="text-body">{chosen.length}</b></span>
+              <span className="small text-muted">Selected <b className="text-body">{lineCount}</b></span>
               <span className="small text-muted">Units <b className="text-body">{units}</b></span>
               {canSeeCost && <span className="small text-muted">Cost <b className="text-body">{fmtMoney(total)}</b></span>}
             </div>
@@ -344,11 +408,11 @@ export default function BulkStockIntakePage() {
                       <thead className="table-light" style={{ position: 'sticky', top: 0 }}>
                         <tr>
                           <th style={{ width: 34 }} />
-                          <th>Product / variation</th>
-                          <th>Category</th>
-                          <th>SKU</th>
-                          <th>Barcode</th>
-                          <th className="text-end">On hand</th>
+                          <th scope="col">Product / variation</th>
+                          <th scope="col">Category</th>
+                          <th scope="col">SKU</th>
+                          <th scope="col">Barcode</th>
+                          <th scope="col" className="text-end">On hand</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -378,11 +442,113 @@ export default function BulkStockIntakePage() {
                 )}
               </div>
               <div className="card-footer d-flex justify-content-between align-items-center">
-                <span className="small text-muted">{chosen.length} variation(s) selected</span>
-                <button type="button" className="btn btn-primary" disabled={!chosen.length}
+                <span className="small text-muted">{lineCount} line(s) selected</span>
+                <button type="button" className="btn btn-primary" disabled={!lineCount}
                   onClick={() => { setError(''); setStep(2); }}>
                   Continue to quantities <i className="bi bi-arrow-right ms-1" />
                 </button>
+              </div>
+            </div>
+
+            <div className="card mt-3">
+              <div className="card-header fw-semibold">Receive a model that is not in the catalogue</div>
+              <div className="card-body">
+                <p className="small text-muted">
+                  Search the catalogue above first — use this only when the product type, brand and
+                  device model genuinely do not exist yet. Receiving creates the product, one
+                  variation, its SKU and its barcode in the same transaction.
+                </p>
+                <div className="row g-2">
+                  <div className="col-md-6">
+                    <Field label="Product name" required>
+                      <TextInput value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+                    </Field>
+                  </div>
+                  <div className="col-md-6">
+                    <Field label="Category">
+                      <SelectInput value={draft.category_id} onChange={(e) => setDraft({ ...draft, category_id: e.target.value })}>
+                        <option value="">None</option>
+                        {hierarchy.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                      </SelectInput>
+                    </Field>
+                  </div>
+                  <div className="col-md-6">
+                    <Field label="Product type" required>
+                      <SelectInput value={draft.product_type_id} onChange={(e) => setDraft({ ...draft, product_type_id: e.target.value })} required>
+                        <option value="">Choose a type…</option>
+                        {hierarchy.types
+                          .filter((t) => !draft.category_id || !t.category_id || String(t.category_id) === draft.category_id)
+                          .map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </SelectInput>
+                    </Field>
+                  </div>
+                  <div className="col-md-6">
+                    <Field label="Brand">
+                      <SelectInput value={draft.brand_id} onChange={(e) => setDraft({ ...draft, brand_id: e.target.value, device_model_id: '' })}>
+                        <option value="">None</option>
+                        {hierarchy.brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                      </SelectInput>
+                    </Field>
+                  </div>
+                  <div className="col-md-6">
+                    <Field label="Device model" required>
+                      <SelectInput value={draft.device_model_id} onChange={(e) => setDraft({ ...draft, device_model_id: e.target.value })} required>
+                        <option value="">Choose a model…</option>
+                        {hierarchy.models
+                          .filter((m) => !draft.brand_id || String(m.brand_id) === draft.brand_id)
+                          .map((m) => <option key={m.id} value={m.id}>{m.brand ? `${m.brand} · ${m.name}` : m.name}</option>)}
+                      </SelectInput>
+                    </Field>
+                  </div>
+                  <div className="col-md-6">
+                    <Field label="Variation name">
+                      <TextInput value={draft.variant_name} onChange={(e) => setDraft({ ...draft, variant_name: e.target.value })} placeholder="Standard" />
+                    </Field>
+                  </div>
+                  <div className="col-md-4">
+                    <Field label="Selling price (RWF)" required>
+                      <TextInput type="number" min="0" step="0.01" required value={draft.selling_price} onChange={(e) => setDraft({ ...draft, selling_price: e.target.value })} />
+                    </Field>
+                  </div>
+                  <div className="col-md-4">
+                    <Field label="Barcode" hint="Leave blank to generate one">
+                      <TextInput value={draft.barcode} onChange={(e) => setDraft({ ...draft, barcode: e.target.value })} />
+                    </Field>
+                  </div>
+                  <div className="col-md-2">
+                    <Field label="Quantity" required>
+                      <TextInput type="number" min="1" required value={draft.quantity} onChange={(e) => setDraft({ ...draft, quantity: e.target.value })} />
+                    </Field>
+                  </div>
+                  {canSeeCost && (
+                    <div className="col-md-2">
+                      <Field label="Unit cost">
+                        <TextInput type="number" min="0" step="0.01" value={draft.unit_cost} onChange={(e) => setDraft({ ...draft, unit_cost: e.target.value })} />
+                      </Field>
+                    </div>
+                  )}
+                </div>
+                <button type="button" className="btn btn-outline-primary btn-sm" onClick={addNewItem}>
+                  <i className="bi bi-plus-lg me-1" /> Add new model to this receipt
+                </button>
+                {newItems.length > 0 && (
+                  <ul className="list-group list-group-flush mt-3">
+                    {newItems.map((row, index) => (
+                      <li className="list-group-item d-flex justify-content-between align-items-center px-0" key={row.key}>
+                        <span>
+                          <span className="fw-semibold">{row.name}</span>
+                          <span className="small text-muted d-block">
+                            {row.variant_name} · {row.quantity} unit(s) · {fmtMoney(row.selling_price)} selling
+                          </span>
+                        </span>
+                        <button type="button" className="btn btn-sm btn-outline-danger" aria-label={`Remove ${row.name}`}
+                          onClick={() => setNewItems((rows) => rows.filter((_, i) => i !== index))}>
+                          <i className="bi bi-x-lg" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
           </div>
@@ -408,11 +574,11 @@ export default function BulkStockIntakePage() {
               <table className="table align-middle">
                 <thead className="table-light">
                   <tr>
-                    <th>Product / variation</th>
-                    <th>SKU / barcode</th>
+                    <th scope="col">Product / variation</th>
+                    <th scope="col">SKU / barcode</th>
                     <th style={{ width: 130 }}>Quantity</th>
                     {canSeeCost && <th style={{ width: 150 }}>Unit cost</th>}
-                    {canSeeCost && <th className="text-end">Line cost</th>}
+                    {canSeeCost && <th scope="col" className="text-end">Line cost</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -452,12 +618,25 @@ export default function BulkStockIntakePage() {
                 </tbody>
                 <tfoot>
                   <tr>
-                    <th colSpan={canSeeCost ? 3 : 2} className="text-end">Total</th>
-                    <th className="text-end">{units} unit(s)</th>
-                    {canSeeCost && <th className="text-end">{fmtMoney(total)}</th>}
+                    <th scope="col" colSpan={canSeeCost ? 3 : 2} className="text-end">Total</th>
+                    <th scope="col" className="text-end">{units} unit(s)</th>
+                    {canSeeCost && <th scope="col" className="text-end">{fmtMoney(total)}</th>}
                   </tr>
                 </tfoot>
               </table>
+              {newItems.length > 0 && (
+                <div className="alert alert-light border mt-3 mb-0">
+                  <div className="fw-semibold small mb-2">New models to create with this receipt</div>
+                  <ul className="mb-0 small">
+                    {newItems.map((row) => (
+                      <li key={row.key}>
+                        {row.name} — {row.variant_name}: {row.quantity} unit(s)
+                        {row.selling_price !== '' ? ` · ${fmtMoney(row.selling_price)} selling` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           </div>
           <div className="card-footer d-flex justify-content-between">
@@ -482,27 +661,30 @@ export default function BulkStockIntakePage() {
                     <table className="table table-sm align-middle">
                       <thead className="table-light">
                         <tr>
-                          <th>Product / variation</th>
-                          <th>Identifier</th>
-                          <th>Barcode</th>
-                          <th className="text-end">Stock before</th>
-                          <th className="text-end">Receiving</th>
-                          {canSeeCost && <th className="text-end">Unit cost</th>}
-                          {canSeeCost && <th className="text-end">Line</th>}
+                          <th scope="col">Product / variation</th>
+                          <th scope="col">Identifier</th>
+                          <th scope="col">Barcode</th>
+                          <th scope="col" className="text-end">Stock before</th>
+                          <th scope="col" className="text-end">Receiving</th>
+                          {canSeeCost && <th scope="col" className="text-end">Unit cost</th>}
+                          {canSeeCost && <th scope="col" className="text-end">Line</th>}
                         </tr>
                       </thead>
                       <tbody>
-                        {preview.items.map((line: PreviewLine) => (
-                          <tr key={`${line.product_id}:${line.variant_id ?? 0}`}>
+                        {preview.items.map((line: PreviewLine, index: number) => (
+                          <tr key={`${line.product_id ?? 'new'}:${line.variant_id ?? 0}:${index}`}>
                             <td>
                               <div className="fw-semibold">{line.product}</div>
                               {line.variant && <div className="small text-muted">{line.variant}</div>}
+                              {(line as any).new_product && <span className="badge bg-info-subtle text-info">new product</span>}
                             </td>
-                            <td className="font-monospace small">{line.sku}</td>
+                            <td className="font-monospace small">{line.sku || 'assigned on post'}</td>
                             <td className="small">
                               <div className="font-monospace">{line.barcode || '—'}</div>
                               <span className={`badge ${line.barcode_action === 'reuse' ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-warning'}`}>
-                                {line.barcode_action === 'reuse' ? 'reuse existing' : 'generate on post'}
+                                {line.barcode_action === 'reuse' ? 'reuse existing'
+                                  : line.barcode_action === 'assign' ? 'use supplied code'
+                                  : 'generate on post'}
                               </span>
                             </td>
                             <td className="text-end">{line.stock_before}</td>
@@ -514,11 +696,11 @@ export default function BulkStockIntakePage() {
                       </tbody>
                       <tfoot>
                         <tr>
-                          <th colSpan={3} className="text-end">Total</th>
+                          <th scope="col" colSpan={3} className="text-end">Total</th>
                           <th />
-                          <th className="text-end">{preview.units}</th>
+                          <th scope="col" className="text-end">{preview.units}</th>
                           {canSeeCost && <th />}
-                          {canSeeCost && <th className="text-end">{fmtMoney(preview.total_cost)}</th>}
+                          {canSeeCost && <th scope="col" className="text-end">{fmtMoney(preview.total_cost)}</th>}
                         </tr>
                       </tfoot>
                     </table>
@@ -541,7 +723,7 @@ export default function BulkStockIntakePage() {
               <div className="card-body small">
                 <div className="d-flex justify-content-between mb-1"><span className="text-muted">Branch</span><b>{preview?.branch || branches.find((b) => String(b.id) === branchId)?.name || '—'}</b></div>
                 <div className="d-flex justify-content-between mb-1"><span className="text-muted">Supplier</span><b>{suppliers.find((s) => String(s.id) === supplierId)?.company_name || 'Mixed / none'}</b></div>
-                <div className="d-flex justify-content-between mb-1"><span className="text-muted">Lines</span><b>{preview?.line_count ?? chosen.length}</b></div>
+                <div className="d-flex justify-content-between mb-1"><span className="text-muted">Lines</span><b>{preview?.line_count ?? lineCount}</b></div>
                 <div className="d-flex justify-content-between mb-1"><span className="text-muted">Units</span><b>{preview?.units ?? units}</b></div>
                 {canSeeCost && <div className="d-flex justify-content-between"><span className="text-muted">Total cost</span><b>{fmtMoney(preview?.total_cost ?? total)}</b></div>}
                 {notes && <div className="mt-2 pt-2 border-top"><span className="text-muted">Notes:</span> {notes}</div>}

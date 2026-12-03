@@ -46,7 +46,12 @@ def _money(value):
 
 
 def _default_price(product, variant):
-    if variant is not None and variant.selling_price is not None:
+    if variant is not None:
+        if variant.selling_price is None:
+            raise ShopStockError(
+                f'{product.name} — {variant.name} has no selling price. '
+                'Set one in the catalogue before selling it.', 400,
+                'selling_price_required')
         return _money(variant.selling_price)
     return _money(product.selling_price)
 

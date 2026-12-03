@@ -5,15 +5,17 @@ inventory engine when goods are received, sold, transferred or adjusted. Price
 and cost edits append a :class:`ShopProductPriceHistory` row so a receipt
 printed last month still shows what was charged then.
 """
+import re
 from datetime import datetime, timezone
 
 from flask import Blueprint, request, jsonify
 
 from ...extensions import db
 from ...models import (
-    ShopProductCategory, ShopBrand, ShopAttribute, ShopProduct,
-    ShopProductVariant, ShopProductAttributeValue, ShopProductPriceHistory,
-    ShopBundleItem, SHOP_PRODUCT_STATUSES, Branch, ShopInventoryBalance,
+    ShopProductCategory, ShopProductType, ShopBrand, ShopDeviceModel,
+    ShopAttribute, ShopProduct, ShopProductVariant,
+    ShopProductAttributeValue, ShopProductPriceHistory, ShopBundleItem,
+    SHOP_PRODUCT_STATUSES, Branch, ShopInventoryBalance,
 )
 from ...auth.auth import require_permission, require_any_permission, current_user
 from ...auth.shop_scope import can_view_shop_costs
@@ -25,7 +27,13 @@ from .common import (
 )
 from ...services.shop_inventory import ShopStockError, product_stock, ensure_product
 from ...services.shop_sku import (
-    SKU_PREFIX, ShopSkuError, consume_reservation, reserve_sku,
+    SKU_PREFIX, ShopSkuError, consume_reservation, generate_product_sku,
+    reserve_sku,
+)
+from ...services.shop_catalog import (
+    find_brand, find_device_model, find_product_by_hierarchy,
+    find_product_type, find_variant, make_code, normalize_label,
+    next_variant_sku, product_display_name, variant_identity,
 )
 from ...services.barcode import (
     ShopBarcodeError, UNKNOWN_CONTEXTS, barcode_candidates, barcode_identity,
@@ -124,7 +132,13 @@ def delete_category(row_id):
 @bp.get('/brands')
 @require_any_permission('shop.products.view', 'shop.view')
 def list_brands():
-    rows = ShopBrand.query.order_by(ShopBrand.name).all()
+    query = ShopBrand.query
+    search = request.args.get('q', '').strip()
+    if search:
+        query = query.filter(ShopBrand.name.ilike(f'%{search}%'))
+    if request.args.get('active') == 'true':
+        query = query.filter_by(is_active=True)
+    rows = query.order_by(ShopBrand.name).all()
     return jsonify({'items': [b.to_dict() for b in rows]})
 
 
@@ -132,12 +146,22 @@ def list_brands():
 @require_permission('shop.products.create')
 def create_brand():
     data = parse_json()
-    missing = required(data, 'name', 'code')
+    missing = required(data, 'name')
     if missing:
         return json_error(f'{", ".join(missing)} is required', 400)
-    if ShopBrand.query.filter_by(code=data['code']).first():
-        return json_error('A brand with that code already exists', 409)
-    row = ShopBrand(name=data['name'], code=data['code'],
+    name = re.sub(r'\s+', ' ', str(data['name']).strip())
+    existing = find_brand(name)
+    if existing is not None:
+        return jsonify({
+            'error': f'Brand “{existing.name}” already exists',
+            'code': 'duplicate_brand', 'existing': existing.to_dict(),
+        }), 409
+    code = str(data.get('code') or '').strip() or make_code(
+        'BRD', name, ShopBrand)
+    if ShopBrand.query.filter_by(code=code).first():
+        return json_error('A brand with that code already exists', 409,
+                          'duplicate_code')
+    row = ShopBrand(name=name, code=code,
                     is_active=bool(data.get('is_active', True)))
     db.session.add(row)
     db.session.commit()
@@ -154,7 +178,14 @@ def update_brand(row_id):
     data = parse_json()
     previous = row.to_dict()
     if data.get('name'):
-        row.name = data['name']
+        name = re.sub(r'\s+', ' ', str(data['name']).strip())
+        clash = find_brand(name)
+        if clash is not None and clash.id != row.id:
+            return jsonify({
+                'error': f'Brand “{clash.name}” already exists',
+                'code': 'duplicate_brand', 'existing': clash.to_dict(),
+            }), 409
+        row.name = name
     if data.get('code') and data['code'] != row.code:
         if ShopBrand.query.filter(
                 ShopBrand.code == data['code'],
@@ -167,6 +198,213 @@ def update_brand(row_id):
     audit('shop_brand_updated', 'shop_brand', row.id,
           previous_value=previous, new_value=row.to_dict())
     return jsonify({'brand': row.to_dict()})
+
+
+# ── product types ────────────────────────────────────────────────────────────
+
+@bp.get('/product-types')
+@require_any_permission('shop.products.view', 'shop.view')
+def list_product_types():
+    query = ShopProductType.query
+    if request.args.get('category_id', type=int):
+        query = query.filter_by(
+            category_id=request.args.get('category_id', type=int))
+    if request.args.get('active') == 'true':
+        query = query.filter_by(is_active=True)
+    search = request.args.get('q', '').strip()
+    if search:
+        query = query.filter(ShopProductType.name.ilike(f'%{search}%'))
+    return jsonify({'items': [row.to_dict() for row in
+                              query.order_by(ShopProductType.name).all()]})
+
+
+@bp.post('/product-types')
+@require_permission('shop.products.create')
+def create_product_type():
+    data = parse_json()
+    missing = required(data, 'name')
+    if missing:
+        return json_error(f'{", ".join(missing)} is required', 400)
+    name = re.sub(r'\s+', ' ', str(data['name']).strip())
+    category_id = data.get('category_id') or None
+    existing = find_product_type(name, category_id)
+    if existing is not None:
+        return jsonify({
+            'error': f'Product type “{existing.name}” already exists',
+            'code': 'duplicate_product_type', 'existing': existing.to_dict(),
+        }), 409
+    code = str(data.get('code') or '').strip() or make_code(
+        'TYP', name, ShopProductType)
+    if ShopProductType.query.filter_by(code=code).first():
+        return json_error('A product type with that code already exists', 409,
+                          'duplicate_code')
+    row = ShopProductType(
+        name=name, code=code, category_id=category_id,
+        description=data.get('description'),
+        is_active=bool(data.get('is_active', True)))
+    db.session.add(row)
+    db.session.commit()
+    audit('shop_product_type_created', 'shop_product_type', row.id,
+          new_value=row.to_dict())
+    return jsonify({'product_type': row.to_dict()}), 201
+
+
+@bp.patch('/product-types/<int:row_id>')
+@require_permission('shop.products.edit')
+def update_product_type(row_id):
+    row = ShopProductType.query.get(row_id)
+    if not row:
+        return json_error('Product type not found', 404)
+    data = parse_json()
+    previous = row.to_dict()
+    if data.get('name'):
+        name = re.sub(r'\s+', ' ', str(data['name']).strip())
+        category_id = data.get('category_id', row.category_id) or None
+        clash = find_product_type(name, category_id)
+        if clash is not None and clash.id != row.id:
+            return jsonify({
+                'error': f'Product type “{clash.name}” already exists',
+                'code': 'duplicate_product_type',
+                'existing': clash.to_dict(),
+            }), 409
+        row.name = name
+    if 'category_id' in data:
+        row.category_id = data.get('category_id') or None
+    if 'description' in data:
+        row.description = data.get('description')
+    if data.get('code') and data['code'] != row.code:
+        if ShopProductType.query.filter(
+                ShopProductType.code == data['code'],
+                ShopProductType.id != row.id).first():
+            return json_error('A product type with that code already exists',
+                              409)
+        row.code = data['code']
+    if 'is_active' in data:
+        row.is_active = bool(data['is_active'])
+    db.session.commit()
+    audit('shop_product_type_updated', 'shop_product_type', row.id,
+          previous_value=previous, new_value=row.to_dict())
+    return jsonify({'product_type': row.to_dict()})
+
+
+@bp.delete('/product-types/<int:row_id>')
+@require_permission('shop.products.edit')
+def delete_product_type(row_id):
+    row = ShopProductType.query.get(row_id)
+    if not row:
+        return json_error('Product type not found', 404)
+    previous = row.to_dict()
+    row.is_active = False
+    affected = ShopProduct.query.filter_by(product_type_id=row.id).count()
+    db.session.commit()
+    audit('shop_product_type_deactivated', 'shop_product_type', row.id,
+          previous_value=previous, new_value=row.to_dict())
+    return jsonify({'product_type': row.to_dict(),
+                    'affected_products': affected})
+
+
+# ── device models ────────────────────────────────────────────────────────────
+
+@bp.get('/device-models')
+@require_any_permission('shop.products.view', 'shop.view')
+def list_device_models():
+    query = ShopDeviceModel.query
+    if request.args.get('brand_id', type=int):
+        query = query.filter_by(brand_id=request.args.get('brand_id', type=int))
+    if request.args.get('active') == 'true':
+        query = query.filter_by(is_active=True)
+    search = request.args.get('q', '').strip()
+    if search:
+        query = query.filter(ShopDeviceModel.name.ilike(f'%{search}%'))
+    return jsonify({'items': [row.to_dict() for row in
+                              query.order_by(ShopDeviceModel.name).all()]})
+
+
+@bp.post('/device-models')
+@require_permission('shop.products.create')
+def create_device_model():
+    data = parse_json()
+    missing = required(data, 'name', 'brand_id')
+    if missing:
+        return json_error(f'{", ".join(missing)} is required', 400)
+    brand = ShopBrand.query.get(data['brand_id'])
+    if brand is None:
+        return json_error('Brand not found', 404, 'brand_not_found')
+    name = re.sub(r'\s+', ' ', str(data['name']).strip())
+    existing = find_device_model(brand.id, name)
+    if existing is not None:
+        return jsonify({
+            'error': f'Model “{existing.name}” already exists for {brand.name}',
+            'code': 'duplicate_device_model',
+            'existing': existing.to_dict(),
+        }), 409
+    code = str(data.get('code') or '').strip() or make_code(
+        'MOD', f'{brand.name}-{name}', ShopDeviceModel)
+    if ShopDeviceModel.query.filter_by(code=code).first():
+        return json_error('A device model with that code already exists', 409,
+                          'duplicate_code')
+    row = ShopDeviceModel(
+        name=name, code=code, brand_id=brand.id,
+        is_active=bool(data.get('is_active', True)))
+    db.session.add(row)
+    db.session.commit()
+    audit('shop_device_model_created', 'shop_device_model', row.id,
+          new_value=row.to_dict())
+    return jsonify({'device_model': row.to_dict()}), 201
+
+
+@bp.patch('/device-models/<int:row_id>')
+@require_permission('shop.products.edit')
+def update_device_model(row_id):
+    row = ShopDeviceModel.query.get(row_id)
+    if not row:
+        return json_error('Device model not found', 404)
+    data = parse_json()
+    previous = row.to_dict()
+    brand_id = data.get('brand_id', row.brand_id)
+    brand = ShopBrand.query.get(brand_id) if brand_id else None
+    if brand is None:
+        return json_error('Brand not found', 404, 'brand_not_found')
+    if data.get('name') or 'brand_id' in data:
+        name = re.sub(r'\s+', ' ', str(data.get('name', row.name)).strip())
+        clash = find_device_model(brand.id, name)
+        if clash is not None and clash.id != row.id:
+            return jsonify({
+                'error': f'Model “{clash.name}” already exists for {brand.name}',
+                'code': 'duplicate_device_model',
+                'existing': clash.to_dict(),
+            }), 409
+        row.name = name
+        row.brand_id = brand.id
+    if data.get('code') and data['code'] != row.code:
+        if ShopDeviceModel.query.filter(
+                ShopDeviceModel.code == data['code'],
+                ShopDeviceModel.id != row.id).first():
+            return json_error('A device model with that code already exists',
+                              409)
+        row.code = data['code']
+    if 'is_active' in data:
+        row.is_active = bool(data['is_active'])
+    db.session.commit()
+    audit('shop_device_model_updated', 'shop_device_model', row.id,
+          previous_value=previous, new_value=row.to_dict())
+    return jsonify({'device_model': row.to_dict()})
+
+
+@bp.delete('/device-models/<int:row_id>')
+@require_permission('shop.products.edit')
+def delete_device_model(row_id):
+    row = ShopDeviceModel.query.get(row_id)
+    if not row:
+        return json_error('Device model not found', 404)
+    previous = row.to_dict()
+    row.is_active = False
+    affected = ShopProduct.query.filter_by(device_model_id=row.id).count()
+    db.session.commit()
+    audit('shop_device_model_deactivated', 'shop_device_model', row.id,
+          previous_value=previous, new_value=row.to_dict())
+    return jsonify({'device_model': row.to_dict(),
+                    'affected_products': affected})
 
 
 @bp.delete('/brands/<int:row_id>')
@@ -357,8 +595,26 @@ def _apply_variants(product, entries, allow_shared=False):
             db.session.add(variant)
         variant.name = name
         variant.attributes = entry.get('attributes') or variant.attributes or {}
-        if 'selling_price' in entry:
-            variant.selling_price = entry.get('selling_price')
+        price_supplied = 'selling_price' in entry and entry.get('selling_price') not in (None, '')
+        if price_supplied:
+            try:
+                price_value = float(entry['selling_price'])
+            except (TypeError, ValueError):
+                raise ShopStockError('Variant price must be a number', 400,
+                                     'invalid_price')
+            if price_value < 0:
+                raise ShopStockError('Variant price cannot be negative', 400,
+                                     'invalid_price')
+            variant.selling_price = price_value
+        elif variant.selling_price is None:
+            # A variation is the only sellable identity in the shop: it can
+            # never inherit a price *at sale time*. New rows copy the parent
+            # price here, once, so every stored variation owns its number.
+            if product.selling_price is None:
+                raise ShopStockError(
+                    f'Variation {name} needs its own selling price', 400,
+                    'selling_price_required')
+            variant.selling_price = product.selling_price
         if 'purchase_cost' in entry:
             variant.purchase_cost = entry.get('purchase_cost')
         if {'barcode', 'barcode_format', 'barcode_type'} & set(entry):
@@ -682,8 +938,12 @@ def list_products():
         ))
     if request.args.get('category_id', type=int):
         q = q.filter_by(category_id=request.args.get('category_id', type=int))
+    if request.args.get('product_type_id', type=int):
+        q = q.filter_by(product_type_id=request.args.get('product_type_id', type=int))
     if request.args.get('brand_id', type=int):
         q = q.filter_by(brand_id=request.args.get('brand_id', type=int))
+    if request.args.get('device_model_id', type=int):
+        q = q.filter_by(device_model_id=request.args.get('device_model_id', type=int))
     if request.args.get('supplier_id', type=int):
         q = q.filter_by(supplier_id=request.args.get('supplier_id', type=int))
     status = request.args.get('status')
@@ -1051,6 +1311,58 @@ def generate_product_sku_endpoint():
     return jsonify(response)
 
 
+def _catalogue_hierarchy(data, *, existing=None):
+    """Validate and return ``(category, product_type, brand, model)``.
+
+    A device model belongs to exactly one brand, and a product type belongs to
+    exactly one category. Rejecting a mismatched pair early stops a Tecno cover
+    from quietly becoming an Infinix model or a charger type.
+    """
+    def object_for(model, key):
+        value = data.get(key, getattr(existing, key, None) if existing else None)
+        if value in (None, ''):
+            return None
+        try:
+            row = model.query.get(int(value))
+        except (TypeError, ValueError):
+            raise ShopStockError(f'Invalid {key}', 400, 'invalid_hierarchy')
+        if row is None:
+            raise ShopStockError(f'{key.replace("_", " ").title()} not found',
+                                 404, 'not_found')
+        return row
+
+    category = object_for(ShopProductCategory, 'category_id')
+    product_type = object_for(ShopProductType, 'product_type_id')
+    brand = object_for(ShopBrand, 'brand_id')
+    model = object_for(ShopDeviceModel, 'device_model_id')
+    if model is not None and brand is not None and model.brand_id != brand.id:
+        raise ShopStockError(
+            f'{model.name} belongs to {model.brand.name}, not {brand.name}.',
+            400, 'model_brand_mismatch')
+    if (product_type is not None and category is not None
+            and product_type.category_id is not None
+            and product_type.category_id != category.id):
+        raise ShopStockError(
+            f'{product_type.name} is not in the {category.name} category.',
+            400, 'type_category_mismatch')
+    return category, product_type, brand, model
+
+
+def _money_value(data, key, *, required=False):
+    if key not in data or data.get(key) in (None, ''):
+        if required:
+            raise ShopStockError(f'{key.replace("_", " ").title()} is required',
+                                 400, 'selling_price_required')
+        return None
+    try:
+        value = float(data[key])
+    except (TypeError, ValueError):
+        raise ShopStockError('Price must be a number', 400, 'invalid_price')
+    if value < 0:
+        raise ShopStockError('Price cannot be negative', 400, 'invalid_price')
+    return value
+
+
 @bp.post('/products')
 @require_permission('shop.products.create')
 def create_product():
@@ -1058,6 +1370,22 @@ def create_product():
     missing = required(data, 'name')
     if missing:
         return json_error(f'{", ".join(missing)} is required', 400)
+    try:
+        category, product_type, brand, model = _catalogue_hierarchy(data)
+        if product_type is not None and brand is not None and model is not None:
+            duplicate = find_product_by_hierarchy(
+                category_id=category.id if category else None,
+                product_type_id=product_type.id, brand_id=brand.id,
+                device_model_id=model.id)
+            if duplicate is not None and not data.get('allow_duplicate_product'):
+                return jsonify({
+                    'error': (f'{duplicate.name} already exists for '
+                              f'{brand.name} {model.name}.'),
+                    'code': 'duplicate_product',
+                    'existing': payload_for(duplicate),
+                }), 409
+    except ShopStockError as error:
+        return _stock_error(error)
 
     # Barcode first: it decides whether this is a brand new row at all, and a
     # create retried after a lost response has to report the product it made
@@ -1080,6 +1408,11 @@ def create_product():
     if clash is not None:
         return _duplicate_sku_error(clash, sku, clash_kind)
 
+    try:
+        selling_price = _money_value(data, 'selling_price') or 0
+    except ShopStockError as error:
+        return _stock_error(error)
+
     status = data.get('status', 'active')
     if status not in SHOP_PRODUCT_STATUSES:
         return json_error('Invalid product status', 400)
@@ -1087,11 +1420,16 @@ def create_product():
     product = ShopProduct(
         sku=sku, name=data['name'],
         description=data.get('description'),
-        category_id=data.get('category_id'), brand_id=data.get('brand_id'),
+        category_id=category.id if category else data.get('category_id'),
+        product_type_id=(product_type.id if product_type
+                         else data.get('product_type_id')),
+        brand_id=brand.id if brand else data.get('brand_id'),
+        device_model_id=(model.id if model
+                         else data.get('device_model_id')),
         supplier_id=data.get('supplier_id'),
         unit=data.get('unit') or 'pcs',
         purchase_cost=data.get('purchase_cost') or 0,
-        selling_price=data.get('selling_price') or 0,
+        selling_price=selling_price,
         min_selling_price=data.get('min_selling_price'),
         min_stock_level=int(data.get('min_stock_level') or 0),
         reorder_level=int(data.get('reorder_level') or 0),
@@ -1159,7 +1497,17 @@ def update_product(product_id):
             _apply_barcode_payload(product, data, is_product=True)
         except ShopStockError as error:
             return _stock_error(error)
-    for field in ('name', 'description', 'category_id', 'brand_id', 'supplier_id',
+    if {'category_id', 'product_type_id', 'brand_id', 'device_model_id'} & set(data):
+        try:
+            category, product_type, brand, model = _catalogue_hierarchy(
+                data, existing=product)
+        except ShopStockError as error:
+            return _stock_error(error)
+        product.category_id = category.id if category else None
+        product.product_type_id = product_type.id if product_type else None
+        product.brand_id = brand.id if brand else None
+        product.device_model_id = model.id if model else None
+    for field in ('name', 'description', 'supplier_id',
                   'unit', 'warranty_provider', 'warranty_terms'):
         if field in data:
             setattr(product, field, data.get(field))
@@ -1179,7 +1527,10 @@ def update_product(product_id):
         product.status = data['status']
 
     if 'selling_price' in data:
-        new_price = data.get('selling_price') or 0
+        try:
+            new_price = _money_value(data, 'selling_price') or 0
+        except ShopStockError as error:
+            return _stock_error(error)
         if product.min_selling_price is not None and \
                 float(new_price) < float(product.min_selling_price):
             return json_error(
@@ -1188,7 +1539,10 @@ def update_product(product_id):
                               new_price, reason)
         product.selling_price = new_price
     if 'purchase_cost' in data:
-        new_cost = data.get('purchase_cost') or 0
+        try:
+            new_cost = _money_value(data, 'purchase_cost') or 0
+        except ShopStockError as error:
+            return _stock_error(error)
         _record_price_history(product, 'purchase_cost', product.purchase_cost,
                               new_cost, reason)
         product.purchase_cost = new_cost

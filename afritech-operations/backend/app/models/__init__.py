@@ -25,7 +25,8 @@ from .weekly_reports import (
     OFFICIAL_COST_PAYMENT_SOURCES, ADJUSTMENT_KINDS,
 )
 from .shop import (
-    ShopSeries, ShopProductCategory, ShopBrand, ShopAttribute, ShopSupplier,
+    ShopSeries, ShopProductCategory, ShopProductType, ShopBrand,
+    ShopDeviceModel, ShopAttribute, ShopSupplier,
     ShopProduct, ShopProductVariant, ShopProductAttributeValue,
     ShopProductPriceHistory, ShopBundleItem, ShopUnknownBarcode,
     ShopSkuReservation, ShopBarcodeIdentifier,
@@ -68,7 +69,8 @@ __all__ = [
     'ACTIVITY_CATEGORIES', 'ACTIVITY_STATUSES', 'ACTIVITY_PRIORITIES', 'MEETING_STATUSES',
     'REQUEST_TYPES', 'REQUEST_STATUSES', 'DOCUMENT_CATEGORIES', 'ANNOUNCEMENT_CATEGORIES',
     'AUDIENCES', 'FOLLOWUP_STATUSES', 'ESCALATION_STATUSES', 'ACTION_ITEM_STATUSES',
-    'ShopSeries', 'ShopProductCategory', 'ShopBrand', 'ShopAttribute', 'ShopSupplier',
+    'ShopSeries', 'ShopProductCategory', 'ShopProductType', 'ShopBrand',
+    'ShopDeviceModel', 'ShopAttribute', 'ShopSupplier',
     'ShopProduct', 'ShopProductVariant', 'ShopProductAttributeValue',
     'ShopProductPriceHistory', 'ShopBundleItem', 'ShopUnknownBarcode',
     'ShopSkuReservation', 'ShopBarcodeIdentifier',

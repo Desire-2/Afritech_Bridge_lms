@@ -280,6 +280,55 @@ class TestReturnsIntegrity:
         assert _balance(incoming['id'], in_variant['id'], hq) == 4
         assert round(float(body['return']['refund_amount']), 2) == 6000.0
 
+    def test_exchange_upgrade_applies_the_trade_in_to_the_new_sale(
+            self, client, admin_hdr):
+        outgoing, out_variant = _create_product(client, admin_hdr, stock=5,
+                                                price=18000)
+        incoming, in_variant = _create_product(client, admin_hdr, stock=5,
+                                               price=24000)
+        hq = _branch('HQ')
+        sale = _pos_sale(client, admin_hdr, outgoing, out_variant, quantity=1)
+        assert sale.status_code == 201, sale.get_data(as_text=True)
+        payload = sale.get_json()['sale']
+
+        r = client.post('/api/shop/returns', headers=admin_hdr, json={
+            'sale_id': payload['id'], 'return_type': 'exchange',
+            'reason': 'upgrading to the newer model',
+            'items': [{'sale_item_id': payload['items'][0]['id'],
+                       'quantity': 1, 'condition': 'good'}],
+        })
+        assert r.status_code == 201, r.get_data(as_text=True)
+        return_id = r.get_json()['return']['id']
+
+        # The customer pays only the 6,000 difference; the returned unit is
+        # worth 18,000 and must count as settlement of the replacement sale.
+        r = client.post(f'/api/shop/returns/{return_id}/approve',
+                        headers=admin_hdr, json={
+                            'decision': 'approved',
+                            'exchange': {
+                                'items': [{
+                                    'product_id': incoming['id'],
+                                    'variant_id': in_variant['id'],
+                                    'quantity': 1, 'unit_price': 24000,
+                                    'tax_rate': 0, 'discount_percent': 0,
+                                    'discount_amount': 0}],
+                                'payments': [{
+                                    'amount': 6000,
+                                    'payment_method_id': _cash_method()}],
+                            },
+                        })
+        assert r.status_code == 200, r.get_data(as_text=True)
+        body = r.get_json()
+        exchange = body['exchange_sale']
+        assert exchange['sale_type'] == 'exchange'
+        assert round(float(exchange['amount_paid']), 2) == 24000.0
+        assert round(float(exchange['amount_due']), 2) == 0.0
+        assert round(float(exchange['change_given']), 2) == 0.0
+        assert round(float(body['return']['refund_amount']), 2) == 0.0
+        assert round(float(body['return']['exchange_credit']), 2) == 6000.0
+        assert _balance(outgoing['id'], out_variant['id'], hq) == 5
+        assert _balance(incoming['id'], in_variant['id'], hq) == 4
+
     def test_exchange_honours_the_discount_ceiling(self, client, admin_hdr):
         role_code = f'clerk_{_tag().lower()}'
         r = client.post('/api/users/roles', headers=admin_hdr, json={

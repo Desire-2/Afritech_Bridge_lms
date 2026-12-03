@@ -22,15 +22,19 @@ import { BarcodeLabelDialog } from './BarcodeLabelDialog';
 import { UnknownScans } from './UnknownScans';
 
 const emptyForm = {
-  sku: '', name: '', category_id: '', brand_id: '', selling_price: '',
-  purchase_cost: '', barcode: '', warranty_months: '', description: '',
+  sku: '', name: '', category_id: '', product_type_id: '', brand_id: '',
+  device_model_id: '', selling_price: '', is_serialized: false, is_bundle: false,
+  purchase_cost: '', barcode: '', warranty_months: '', warranty_provider: '',
+  warranty_terms: '', description: '',
 };
 
 /** Fields of the Edit product form — every editable column of a product. */
 const emptyEditForm = {
-  name: '', description: '', category_id: '', brand_id: '', supplier_id: '',
+  name: '', description: '', category_id: '', product_type_id: '',
+  brand_id: '', device_model_id: '', supplier_id: '',
   unit: 'pcs', min_selling_price: '', min_stock_level: '', reorder_level: '',
   reorder_quantity: '', selling_price: '', purchase_cost: '',
+  is_serialized: false, is_bundle: false,
   warranty_months: '', warranty_provider: '', warranty_terms: '', reason: '',
 };
 
@@ -187,6 +191,8 @@ function CatalogInner() {
   const [open, setOpen] = useState(false);
   const [cats, setCats] = useState<any[]>([]);
   const [brands, setBrands] = useState<any[]>([]);
+  const [productTypes, setProductTypes] = useState<any[]>([]);
+  const [deviceModels, setDeviceModels] = useState<any[]>([]);
   const [form, setForm] = useState<any>({ ...emptyForm });
   const [variants, setVariants] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
@@ -287,7 +293,7 @@ function CatalogInner() {
     setVariants((rows) => rows.map((r, i) => (i === index ? { ...r, [key]: value } : r)));
   }
   function addVariant() {
-    setVariants((rows) => [...rows, { name: '', sku: '', barcode: '', selling_price: '', purchase_cost: '', scan: null }]);
+    setVariants((rows) => [...rows, { name: '', sku: '', barcode: '', selling_price: form.selling_price, purchase_cost: '', scan: null }]);
   }
   function removeVariant(index: number) {
     setVariants((rows) => rows.filter((_, i) => i !== index));
@@ -303,12 +309,16 @@ function CatalogInner() {
     setSkuAuto(false);
     setSkuNote('');
     setOpen(true);
-    const [c, b]: any[] = await Promise.all([
+    const [c, b, t, m]: any[] = await Promise.all([
       api('/api/shop/categories').catch(() => ({ items: [] })),
       api('/api/shop/brands').catch(() => ({ items: [] })),
+      api('/api/shop/product-types').catch(() => ({ items: [] })),
+      api('/api/shop/device-models').catch(() => ({ items: [] })),
     ]);
     setCats(c.items || []);
     setBrands(b.items || []);
+    setProductTypes(t.items || []);
+    setDeviceModels(m.items || []);
     if (prefill) checkProductBarcode(prefill);
   }
 
@@ -364,10 +374,12 @@ function CatalogInner() {
     setEditOpen(true);
     setEditLoading(true);
     try {
-      const [d, c, b, s]: any[] = await Promise.all([
+      const [d, c, b, t, m, s]: any[] = await Promise.all([
         api(`/api/shop/products/${id}`),
         api('/api/shop/categories').catch(() => ({ items: [] })),
         api('/api/shop/brands').catch(() => ({ items: [] })),
+        api('/api/shop/product-types').catch(() => ({ items: [] })),
+        api('/api/shop/device-models').catch(() => ({ items: [] })),
         api('/api/shop/suppliers', { params: { per_page: 200 } }).catch(() => ({ items: [] })),
       ]);
       const p = d?.product;
@@ -376,7 +388,9 @@ function CatalogInner() {
         name: p.name || '',
         description: p.description || '',
         category_id: p.category_id ? String(p.category_id) : '',
+        product_type_id: p.product_type_id ? String(p.product_type_id) : '',
         brand_id: p.brand_id ? String(p.brand_id) : '',
+        device_model_id: p.device_model_id ? String(p.device_model_id) : '',
         supplier_id: p.supplier_id ? String(p.supplier_id) : '',
         unit: p.unit || 'pcs',
         min_selling_price: p.min_selling_price ?? '',
@@ -385,6 +399,8 @@ function CatalogInner() {
         reorder_quantity: p.reorder_quantity ?? 0,
         selling_price: p.selling_price ?? '',
         purchase_cost: p.purchase_cost ?? '',
+        is_serialized: !!p.is_serialized,
+        is_bundle: !!p.is_bundle,
         warranty_months: p.warranty_months ?? '',
         warranty_provider: p.warranty_provider || '',
         warranty_terms: p.warranty_terms || '',
@@ -394,6 +410,8 @@ function CatalogInner() {
       setEditOrig(prefilled);
       setCats(c.items || []);
       setBrands(b.items || []);
+      setProductTypes(t.items || []);
+      setDeviceModels(m.items || []);
       setSuppliers(s.items || []);
     } catch (err: any) {
       setEditErr(err.message);
@@ -413,11 +431,15 @@ function CatalogInner() {
         description: editForm.description || '',
         unit: editForm.unit || 'pcs',
         category_id: editForm.category_id ? Number(editForm.category_id) : null,
+        product_type_id: editForm.product_type_id ? Number(editForm.product_type_id) : null,
         brand_id: editForm.brand_id ? Number(editForm.brand_id) : null,
+        device_model_id: editForm.device_model_id ? Number(editForm.device_model_id) : null,
         supplier_id: editForm.supplier_id ? Number(editForm.supplier_id) : null,
         min_stock_level: editForm.min_stock_level === '' ? 0 : Number(editForm.min_stock_level),
         reorder_level: editForm.reorder_level === '' ? 0 : Number(editForm.reorder_level),
         reorder_quantity: editForm.reorder_quantity === '' ? 0 : Number(editForm.reorder_quantity),
+        is_serialized: !!editForm.is_serialized,
+        is_bundle: !!editForm.is_bundle,
         warranty_months: editForm.warranty_months === '' ? 0 : Number(editForm.warranty_months),
         warranty_provider: editForm.warranty_provider || null,
         warranty_terms: editForm.warranty_terms || null,
@@ -672,8 +694,14 @@ function CatalogInner() {
         name: form.name,
         selling_price: form.selling_price !== '' ? Number(form.selling_price) : undefined,
         category_id: form.category_id ? Number(form.category_id) : undefined,
+        product_type_id: form.product_type_id ? Number(form.product_type_id) : undefined,
         brand_id: form.brand_id ? Number(form.brand_id) : undefined,
+        device_model_id: form.device_model_id ? Number(form.device_model_id) : undefined,
         warranty_months: form.warranty_months !== '' ? Number(form.warranty_months) : undefined,
+        warranty_provider: form.warranty_provider || undefined,
+        warranty_terms: form.warranty_terms || undefined,
+        is_serialized: !!form.is_serialized,
+        is_bundle: !!form.is_bundle,
         description: form.description || undefined,
         // No scanned code? The backend mints one so the item is sellable and
         // printable from the moment it is created.
@@ -689,6 +717,11 @@ function CatalogInner() {
       if (allowShared) body.allow_shared_barcode = true;
       if (canSeeCost && form.purchase_cost !== '') body.purchase_cost = Number(form.purchase_cost);
       const rows = variants.filter((v) => (v.name || '').trim());
+      const missingPrice = rows.find((v) => v.selling_price === '' || Number(v.selling_price) < 0);
+      if (missingPrice) {
+        setError2(`Variation “${missingPrice.name}” needs its own selling price.`);
+        return;
+      }
       if (rows.length) {
         body.variants = rows.map((v) => {
           const entry: any = { name: v.name };
@@ -872,9 +905,9 @@ function CatalogInner() {
               <table className="table table-hover mb-0">
                 <thead>
                   <tr>
-                    <th>Name</th><th>SKU</th><th>Barcode</th><th>Category</th><th>Brand</th>
-                    <th className="text-end">Selling price</th>
-                    <th>Status</th><th />
+                    <th scope="col">Name</th><th scope="col">SKU</th><th scope="col">Barcode</th><th scope="col">Category</th><th scope="col">Brand</th>
+                    <th scope="col" className="text-end">Selling price</th>
+                    <th scope="col">Status</th><th />
                   </tr>
                 </thead>
                 <tbody>
@@ -1034,18 +1067,50 @@ function CatalogInner() {
           <Field label="Name" required><TextInput value={form.name} onChange={(e) => set('name', e.target.value)} required /></Field>
           <div className="row">
             <div className="col-md-6">
-              <Field label="Category">
-                <SelectInput value={form.category_id} onChange={(e) => set('category_id', e.target.value)}>
+              <Field label="Category" hint="Search-first: reuse the existing category before adding one in Catalogue Setup.">
+                <SelectInput value={form.category_id} onChange={(e) => {
+                  const value = e.target.value;
+                  set('category_id', value);
+                  const current = productTypes.find((t) => String(t.id) === form.product_type_id);
+                  if (current && value && String(current.category_id) !== value) set('product_type_id', '');
+                }}>
                   <option value="">None</option>
                   {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </SelectInput>
               </Field>
             </div>
             <div className="col-md-6">
+              <Field label="Product type" hint="What the item is — charger, cover, handset.">
+                <SelectInput value={form.product_type_id} onChange={(e) => set('product_type_id', e.target.value)}>
+                  <option value="">None</option>
+                  {productTypes
+                    .filter((t) => !form.category_id || !t.category_id || String(t.category_id) === form.category_id)
+                    .map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </SelectInput>
+              </Field>
+            </div>
+          </div>
+          <div className="row">
+            <div className="col-md-6">
               <Field label="Brand">
-                <SelectInput value={form.brand_id} onChange={(e) => set('brand_id', e.target.value)}>
+                <SelectInput value={form.brand_id} onChange={(e) => {
+                  const value = e.target.value;
+                  set('brand_id', value);
+                  const current = deviceModels.find((m) => String(m.id) === form.device_model_id);
+                  if (current && value && String(current.brand_id) !== value) set('device_model_id', '');
+                }}>
                   <option value="">None</option>
                   {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </SelectInput>
+              </Field>
+            </div>
+            <div className="col-md-6">
+              <Field label="Device model" hint="The handset this item fits or belongs to.">
+                <SelectInput value={form.device_model_id} onChange={(e) => set('device_model_id', e.target.value)}>
+                  <option value="">None</option>
+                  {deviceModels
+                    .filter((m) => !form.brand_id || String(m.brand_id) === form.brand_id)
+                    .map((m) => <option key={m.id} value={m.id}>{m.brand ? `${m.brand} · ${m.name}` : m.name}</option>)}
                 </SelectInput>
               </Field>
             </div>
@@ -1067,6 +1132,36 @@ function CatalogInner() {
               <Field label="Warranty (months)">
                 <TextInput type="number" step="1" min="0" value={form.warranty_months} onChange={(e) => set('warranty_months', e.target.value)} />
               </Field>
+            </div>
+          </div>
+          <div className="row">
+            <div className="col-md-6">
+              <Field label="Warranty provider">
+                <TextInput value={form.warranty_provider} onChange={(e) => set('warranty_provider', e.target.value)}
+                  placeholder="e.g. manufacturer, shop" />
+              </Field>
+            </div>
+            <div className="col-md-6">
+              <Field label="Warranty terms">
+                <TextInput value={form.warranty_terms} onChange={(e) => set('warranty_terms', e.target.value)}
+                  placeholder="What the warranty covers" />
+              </Field>
+            </div>
+          </div>
+          <div className="d-flex flex-wrap gap-4 mb-3">
+            <div className="form-check">
+              <input className="form-check-input" type="checkbox" id="new-is-serialized"
+                checked={!!form.is_serialized} onChange={(e) => set('is_serialized', e.target.checked)} />
+              <label className="form-check-label small" htmlFor="new-is-serialized">
+                Track serial numbers
+              </label>
+            </div>
+            <div className="form-check">
+              <input className="form-check-input" type="checkbox" id="new-is-bundle"
+                checked={!!form.is_bundle} onChange={(e) => set('is_bundle', e.target.checked)} />
+              <label className="form-check-label small" htmlFor="new-is-bundle">
+                Sold as a bundle
+              </label>
             </div>
           </div>
           <Field label="Description"><TextArea value={form.description} onChange={(e) => set('description', e.target.value)} rows={2} /></Field>
@@ -1124,7 +1219,7 @@ function CatalogInner() {
                     )}
                   </Field>
                 </div>
-                <div className="col-md-4"><Field label="Selling price (RWF)"><TextInput type="number" step="0.01" min="0" value={v.selling_price} onChange={(e) => setVariant(i, 'selling_price', e.target.value)} /></Field></div>
+                <div className="col-md-4"><Field label="Selling price (RWF)" required hint="Each variation must carry its own price."><TextInput type="number" step="0.01" min="0" required value={v.selling_price} onChange={(e) => setVariant(i, 'selling_price', e.target.value)} /></Field></div>
                 {canSeeCost && (
                   <div className="col-md-4"><Field label="Purchase cost (RWF)"><TextInput type="number" step="0.01" min="0" value={v.purchase_cost} onChange={(e) => setVariant(i, 'purchase_cost', e.target.value)} /></Field></div>
                 )}
@@ -1208,8 +1303,16 @@ function CatalogInner() {
                 <div>{detail.category || '—'}</div>
               </div>
               <div className="col-6 col-md-3">
+                <div className="small text-muted">Product type</div>
+                <div>{detail.product_type || '—'}</div>
+              </div>
+              <div className="col-6 col-md-3">
                 <div className="small text-muted">Brand</div>
                 <div>{detail.brand || '—'}</div>
+              </div>
+              <div className="col-6 col-md-3">
+                <div className="small text-muted">Device model</div>
+                <div>{detail.device_model || '—'}</div>
               </div>
               <div className="col-6 col-md-3">
                 <div className="small text-muted">Selling price</div>
@@ -1223,11 +1326,17 @@ function CatalogInner() {
               )}
               <div className="col-6 col-md-3">
                 <div className="small text-muted">Warranty</div>
-                <div>{detail.warranty_months ? `${detail.warranty_months} months` : '—'}</div>
+                <div>
+                  {detail.warranty_months ? `${detail.warranty_months} months` : '—'}
+                  {detail.warranty_provider ? ` · ${detail.warranty_provider}` : ''}
+                </div>
+                {detail.warranty_terms && <div className="small text-muted">{detail.warranty_terms}</div>}
               </div>
               <div className="col-6 col-md-3">
                 <div className="small text-muted">Status</div>
                 <Badge status={detail.status} />
+                {detail.is_serialized && <span className="badge text-bg-secondary ms-1">Serialised</span>}
+                {detail.is_bundle && <span className="badge text-bg-info ms-1">Bundle</span>}
               </div>
               <div className="col-12">
                 <div className="small text-muted">Description</div>
@@ -1242,9 +1351,9 @@ function CatalogInner() {
                 <table className="table table-sm mb-0">
                   <thead>
                     <tr>
-                      <th>SKU</th><th>Name</th>
-                      <th className="text-end">Selling price</th>
-                      {showVariantCost && <th className="text-end">Purchase cost</th>}
+                      <th scope="col">SKU</th><th scope="col">Name</th>
+                      <th scope="col" className="text-end">Selling price</th>
+                      {showVariantCost && <th scope="col" className="text-end">Purchase cost</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -1281,7 +1390,7 @@ function CatalogInner() {
                     <div className="table-responsive">
                       <table className="table table-sm mb-0">
                         <thead>
-                          <tr><th>Date</th><th>Field</th><th>Old value</th><th>New value</th><th>Reason</th><th>By</th></tr>
+                          <tr><th scope="col">Date</th><th scope="col">Field</th><th scope="col">Old value</th><th scope="col">New value</th><th scope="col">Reason</th><th scope="col">By</th></tr>
                         </thead>
                         <tbody>
                           {hist.items.map((h: any) => (
@@ -1401,10 +1510,32 @@ function CatalogInner() {
                 </Field>
               </div>
               <div className="col-md-6">
+                <Field label="Product type">
+                  <SelectInput value={editForm.product_type_id} onChange={(e) => setE('product_type_id', e.target.value)}>
+                    <option value="">None</option>
+                    {productTypes
+                      .filter((t) => !editForm.category_id || !t.category_id || String(t.category_id) === editForm.category_id)
+                      .map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </SelectInput>
+                </Field>
+              </div>
+            </div>
+            <div className="row">
+              <div className="col-md-6">
                 <Field label="Brand">
                   <SelectInput value={editForm.brand_id} onChange={(e) => setE('brand_id', e.target.value)}>
                     <option value="">None</option>
                     {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </SelectInput>
+                </Field>
+              </div>
+              <div className="col-md-6">
+                <Field label="Device model">
+                  <SelectInput value={editForm.device_model_id} onChange={(e) => setE('device_model_id', e.target.value)}>
+                    <option value="">None</option>
+                    {deviceModels
+                      .filter((m) => !editForm.brand_id || String(m.brand_id) === editForm.brand_id)
+                      .map((m) => <option key={m.id} value={m.id}>{m.brand ? `${m.brand} · ${m.name}` : m.name}</option>)}
                   </SelectInput>
                 </Field>
               </div>
@@ -1498,6 +1629,24 @@ function CatalogInner() {
                   <TextInput value={editForm.warranty_terms}
                     onChange={(e) => setE('warranty_terms', e.target.value)} />
                 </Field>
+              </div>
+            </div>
+            <div className="d-flex flex-wrap gap-4 mb-3">
+              <div className="form-check">
+                <input className="form-check-input" type="checkbox" id="edit-is-serialized"
+                  checked={!!editForm.is_serialized}
+                  onChange={(e) => setE('is_serialized', e.target.checked)} />
+                <label className="form-check-label small" htmlFor="edit-is-serialized">
+                  Track serial numbers
+                </label>
+              </div>
+              <div className="form-check">
+                <input className="form-check-input" type="checkbox" id="edit-is-bundle"
+                  checked={!!editForm.is_bundle}
+                  onChange={(e) => setE('is_bundle', e.target.checked)} />
+                <label className="form-check-label small" htmlFor="edit-is-bundle">
+                  Sold as a bundle
+                </label>
               </div>
             </div>
             <Field label="Description">

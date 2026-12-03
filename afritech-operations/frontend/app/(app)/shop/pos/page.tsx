@@ -32,6 +32,9 @@ type Line = {
   discount_amount: number;
   tax_rate: number;
   serialized: boolean;
+  serialsText: string;
+  warranty_months: number | '';
+  note: string;
   branches?: any[];
 };
 
@@ -63,6 +66,8 @@ export default function ShopPosPage() {
   const [outOf, setOutOf] = useState<BarcodeLookup | null>(null);
   /** A scanned code owned by several products — awaiting the operator's pick. */
   const [pick, setPick] = useState<BarcodeLookup | null>(null);
+  /** A product with several variations — awaiting which one was handed over. */
+  const [variantPicker, setVariantPicker] = useState<{ product: any; variants: any[] } | null>(null);
   const [flash, setFlash] = useState<{ kind: 'ok' | 'warn'; text: string } | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [prefs, setPrefs] = useState<ScannerSettings>(SCANNER_DEFAULTS);
@@ -164,22 +169,29 @@ export default function ShopPosPage() {
     // The list payload carries no variant array — resolve it from the detail
     // endpoint so the sale line points at a real variant balance.
     let variant: any = p.matched_variant || null;
-    if (!variant) {
-      if (Array.isArray(p.variants)) {
-        variant = p.variants[0] || null;
-      } else {
-        try {
-          const d: any = await api(`/api/shop/products/${p.id}`);
-          variant = (d.product?.variants || [])[0] || null;
-        } catch {
-          variant = null;
-        }
+    let variants: any[] | null = Array.isArray(p.variants) ? p.variants : null;
+    if (!variant && !variants) {
+      try {
+        const d: any = await api(`/api/shop/products/${p.id}`);
+        variants = d.product?.variants || [];
+      } catch {
+        variants = [];
       }
+    }
+    if (!variant && variants) {
+      const active = variants.filter((v: any) => v.is_active !== false);
+      // One product can sell as several variations at different prices. Never
+      // silently ring up the first one: ask which variation was handed over.
+      if (active.length > 1) {
+        setVariantPicker({ product: p, variants: active });
+        return;
+      }
+      variant = active[0] || null;
     }
     const variantId = variant?.id ?? null;
     const unitPrice = Number(
       (variant && variant.selling_price != null ? variant.selling_price : p.selling_price) || 0);
-    const available = p.available ?? null;
+    const available = variant?.available ?? p.available ?? null;
     const merge = opts.merge !== false;
     setLines((prev) => {
       if (merge) {
@@ -192,12 +204,15 @@ export default function ShopPosPage() {
         }
       }
       return [...prev, {
-        product_id: p.id, variant_id: variantId, name: p.name,
+        product_id: p.id, variant_id: variantId,
+        name: variant ? `${p.name} — ${variant.name}` : p.name,
         sku: variant?.sku || p.sku,
         barcode: variant?.barcode || p.barcode || null,
         unit_price: unitPrice, quantity: 1,
         available, discount_percent: 0, discount_amount: 0, tax_rate: taxRate,
-        serialized: !!p.is_serialized, branches: p.branches,
+        serialized: !!p.is_serialized, serialsText: '',
+        warranty_months: p.warranty_months ?? '', note: '',
+        branches: p.branches,
       }];
     });
     setError2('');
@@ -262,17 +277,23 @@ export default function ShopPosPage() {
     // Resolve the exact variant first so the guard counts the same line
     // that addProduct will increment.
     let variant: any = res.variant || null;
-    if (!variant) {
-      if (Array.isArray(product.variants)) {
-        variant = product.variants[0] || null;
-      } else {
-        try {
-          const d: any = await api(`/api/shop/products/${product.id}`);
-          variant = (d.product?.variants || [])[0] || null;
-        } catch {
-          variant = null;
-        }
+    let variants: any[] | null = Array.isArray(product.variants) ? product.variants : null;
+    if (!variant && !variants) {
+      try {
+        const d: any = await api(`/api/shop/products/${product.id}`);
+        variants = d.product?.variants || [];
+      } catch {
+        variants = [];
       }
+    }
+    if (!variant && variants) {
+      const active = variants.filter((v: any) => v.is_active !== false);
+      if (active.length > 1) {
+        setScan('');
+        setVariantPicker({ product, variants: active });
+        return;
+      }
+      variant = active[0] || null;
     }
     const variantId = variant?.id ?? null;
     const inCart = lines
@@ -348,6 +369,11 @@ export default function ShopPosPage() {
           discount_percent: l.discount_percent || undefined,
           discount_amount: l.discount_amount || undefined,
           tax_rate: l.tax_rate,
+          serials: l.serialized
+            ? l.serialsText.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean)
+            : undefined,
+          warranty_months: l.warranty_months === '' ? undefined : Number(l.warranty_months),
+          note: l.note.trim() || undefined,
         })),
         payments: hold ? [] : [{ amount: paid, payment_method_id: Number(methodId) || undefined }],
         discount_percent: Number(cartDiscountPercent || 0) || undefined,
@@ -644,10 +670,10 @@ export default function ShopPosPage() {
                 <table className="table table-sm table-hover mb-0">
                   <thead>
                     <tr>
-                      <th>Product</th>
-                      <th>SKU</th>
-                      <th className="text-end">Price</th>
-                      <th className="text-end">Available</th>
+                      <th scope="col">Product</th>
+                      <th scope="col">SKU</th>
+                      <th scope="col" className="text-end">Price</th>
+                      <th scope="col" className="text-end">Available</th>
                       <th />
                     </tr>
                   </thead>
@@ -687,12 +713,14 @@ export default function ShopPosPage() {
                 <table className="table table-sm mb-0 align-middle">
                   <thead>
                     <tr>
-                      <th>Item</th>
-                      <th style={{ width: 110 }}>Qty</th>
-                      <th style={{ width: 130 }}>Unit price</th>
-                      <th style={{ width: 110 }}>Disc %</th>
-                      <th className="text-end">Line total</th>
-                      <th />
+                      <th scope="col">Item</th>
+                      <th scope="col" style={{ width: 110 }}>Qty</th>
+                      <th scope="col" style={{ width: 130 }}>Unit price</th>
+                      <th scope="col" style={{ width: 110 }}>Disc %</th>
+                      <th scope="col" style={{ width: 110 }}>Warranty (mo)</th>
+                      <th scope="col" style={{ width: 150 }}>Line note</th>
+                      <th scope="col" className="text-end">Line total</th>
+                      <th scope="col" />
                     </tr>
                   </thead>
                   <tbody>
@@ -713,6 +741,13 @@ export default function ShopPosPage() {
                                 </span>
                               )}
                             </div>
+                            {l.serialized && (
+                              <input type="text" className="form-control form-control-sm mt-1"
+                                aria-label={`Serial numbers for ${l.name}`}
+                                placeholder="Serial numbers, comma separated"
+                                value={l.serialsText}
+                                onChange={(e) => update(i, { serialsText: e.target.value })} />
+                            )}
                           </td>
                           <td>
                             <input type="number" min={1} className="form-control form-control-sm"
@@ -728,8 +763,25 @@ export default function ShopPosPage() {
                           <td>
                             <input type="number" min={0} max={100} step="any"
                               className="form-control form-control-sm text-end"
+                              aria-label={`Discount percent for ${l.name}`}
                               value={l.discount_percent}
                               onChange={(e) => update(i, { discount_percent: Number(e.target.value || 0) })} />
+                          </td>
+                          <td>
+                            <input type="number" min={0} step="1"
+                              className="form-control form-control-sm text-end"
+                              aria-label={`Warranty months for ${l.name}`}
+                              value={l.warranty_months}
+                              onChange={(e) => update(i, {
+                                warranty_months: e.target.value === '' ? '' : Number(e.target.value),
+                              })} />
+                          </td>
+                          <td>
+                            <input type="text" className="form-control form-control-sm"
+                              aria-label={`Line note for ${l.name}`}
+                              placeholder="Optional"
+                              value={l.note}
+                              onChange={(e) => update(i, { note: e.target.value })} />
                           </td>
                           <td className="text-end money fw-semibold">{fmtMoney(lineTotal)}</td>
                           <td className="text-end">
@@ -905,11 +957,11 @@ export default function ShopPosPage() {
               <table className="table table-sm align-middle mb-0">
                 <thead>
                   <tr>
-                    <th>Basket</th>
-                    <th>Held at</th>
-                    <th>Customer</th>
-                    <th className="text-end">Items</th>
-                    <th className="text-end">Total</th>
+                    <th scope="col">Basket</th>
+                    <th scope="col">Held at</th>
+                    <th scope="col">Customer</th>
+                    <th scope="col" className="text-end">Items</th>
+                    <th scope="col" className="text-end">Total</th>
                     <th />
                   </tr>
                 </thead>
@@ -1045,6 +1097,35 @@ export default function ShopPosPage() {
           addScanned(res);
         }}
       />
+
+      <Modal show={!!variantPicker} title="Choose the variation"
+        onClose={() => { setVariantPicker(null); focusScanner(); }}
+        footer={<button className="btn btn-outline-secondary" onClick={() => { setVariantPicker(null); focusScanner(); }}>Cancel</button>}
+      >
+        <p className="small text-muted">
+          {variantPicker?.product?.name} is sold in several variations. Pick the exact one the customer is buying.
+        </p>
+        <div className="list-group">
+          {variantPicker?.variants.map((v) => (
+            <button key={v.id} type="button" className="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
+              onClick={() => {
+                const product = variantPicker!.product;
+                setVariantPicker(null);
+                addProduct({ ...product, matched_variant: v }, { merge: true });
+                focusScanner();
+              }}>
+              <span>
+                <span className="fw-semibold d-block">{v.name}</span>
+                <span className="small text-muted font-monospace">{v.sku}{v.barcode ? ` · ${v.barcode}` : ''}</span>
+              </span>
+              <span className="text-end">
+                <span className="fw-semibold d-block money">{fmtMoney(v.selling_price)}</span>
+                <span className="small text-muted">{v.available ?? 0} in stock</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -1065,7 +1146,7 @@ function ReceiptView({ receipt }: { receipt: any }) {
       </div>
       <table className="table table-sm mb-2">
         <thead>
-          <tr><th>Item</th><th className="text-end">Qty</th><th className="text-end">Amount</th></tr>
+          <tr><th scope="col">Item</th><th scope="col" className="text-end">Qty</th><th scope="col" className="text-end">Amount</th></tr>
         </thead>
         <tbody>
           {items.map((it: any) => (

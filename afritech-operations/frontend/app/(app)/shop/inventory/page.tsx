@@ -763,14 +763,14 @@ export default function ShopInventoryPage() {
                   <table className="table table-hover mb-0">
                     <thead>
                       <tr>
-                        <th>Product</th><th>SKU</th><th>Variant</th><th>Branch</th>
-                        <th className="text-end">Quantity</th>
-                        <th className="text-end">Reserved</th>
-                        <th className="text-end">Available</th>
-                        <th className="text-end">Damaged</th>
-                        <th className="text-end">Reorder level</th>
-                        {showStockValue && <th className="text-end">Stock value</th>}
-                        <th>Last movement</th>
+                        <th scope="col">Product</th><th scope="col">SKU</th><th scope="col">Variant</th><th scope="col">Branch</th>
+                        <th scope="col" className="text-end">Quantity</th>
+                        <th scope="col" className="text-end">Reserved</th>
+                        <th scope="col" className="text-end">Available</th>
+                        <th scope="col" className="text-end">Damaged</th>
+                        <th scope="col" className="text-end">Reorder level</th>
+                        {showStockValue && <th scope="col" className="text-end">Stock value</th>}
+                        <th scope="col">Last movement</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -818,8 +818,8 @@ export default function ShopInventoryPage() {
                   <table className="table table-hover mb-0">
                     <thead>
                       <tr>
-                        <th>Date</th><th>Product</th><th>SKU</th><th>Branch</th><th>Movement</th>
-                        <th className="text-end">Quantity</th><th>Reference</th><th>Note</th><th>Recorded by</th>
+                        <th scope="col">Date</th><th scope="col">Product</th><th scope="col">SKU</th><th scope="col">Branch</th><th scope="col">Movement</th>
+                        <th scope="col" className="text-end">Quantity</th><th scope="col">Reference</th><th scope="col">Note</th><th scope="col">Recorded by</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -879,8 +879,8 @@ export default function ShopInventoryPage() {
                   <table className="table table-hover mb-0">
                     <thead>
                       <tr>
-                        <th>Adjustment #</th><th>Branch</th><th>Reason</th><th>Movement</th>
-                        <th>Status</th><th>Created by</th><th>Created</th>
+                        <th scope="col">Adjustment #</th><th scope="col">Branch</th><th scope="col">Reason</th><th scope="col">Movement</th>
+                        <th scope="col">Status</th><th scope="col">Created by</th><th scope="col">Created</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -936,8 +936,8 @@ export default function ShopInventoryPage() {
                   <table className="table table-hover mb-0">
                     <thead>
                       <tr>
-                        <th>Count #</th><th>Branch</th><th>Type</th><th>Status</th><th>Totals</th>
-                        <th>Created by</th><th>Created</th>
+                        <th scope="col">Count #</th><th scope="col">Branch</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Totals</th>
+                        <th scope="col">Created by</th><th scope="col">Created</th>
                         {(canCount || canAdjust) && <th />}
                       </tr>
                     </thead>
@@ -1028,8 +1028,8 @@ export default function ShopInventoryPage() {
                   <table className="table table-hover mb-0">
                     <thead>
                       <tr>
-                        <th>Transfer #</th><th>Route</th><th>Status</th>
-                        <th className="text-end">Items</th><th>Created</th>
+                        <th scope="col">Transfer #</th><th scope="col">Route</th><th scope="col">Status</th>
+                        <th scope="col" className="text-end">Items</th><th scope="col">Created</th>
                         {canTransfer && <th />}
                       </tr>
                     </thead>
@@ -1107,10 +1107,10 @@ export default function ShopInventoryPage() {
                   <table className="table table-hover mb-0">
                     <thead>
                       <tr>
-                        <th>Serial number</th><th>Product</th><th>Variant</th><th>Branch</th>
-                        <th>Status</th><th>Condition</th>
-                        {showSerialCost && <th className="text-end">Purchase cost</th>}
-                        <th>Received</th>
+                        <th scope="col">Serial number</th><th scope="col">Product</th><th scope="col">Variant</th><th scope="col">Branch</th>
+                        <th scope="col">Status</th><th scope="col">Condition</th>
+                        {showSerialCost && <th scope="col" className="text-end">Purchase cost</th>}
+                        <th scope="col">Received</th>
                         {canAdjust && <th />}
                       </tr>
                     </thead>
@@ -1170,8 +1170,8 @@ export default function ShopInventoryPage() {
                   <table className="table table-hover mb-0">
                     <thead>
                       <tr>
-                        <th>Type</th><th>Product</th><th>SKU</th><th>Branch</th><th>Message</th>
-                        <th className="text-end">Quantity</th><th>Created</th><th>State</th>
+                        <th scope="col">Type</th><th scope="col">Product</th><th scope="col">SKU</th><th scope="col">Branch</th><th scope="col">Message</th>
+                        <th scope="col" className="text-end">Quantity</th><th scope="col">Created</th><th scope="col">State</th>
                         <th />
                       </tr>
                     </thead>
@@ -1332,7 +1332,7 @@ export default function ShopInventoryPage() {
         <div className="table-responsive">
           <table className="table table-sm mb-0">
             <thead>
-              <tr><th>Product</th><th>Variant</th><th className="text-end">System</th><th style={{ width: 140 }}>Counted</th></tr>
+              <tr><th scope="col">Product</th><th scope="col">Variant</th><th scope="col" className="text-end">System</th><th style={{ width: 140 }}>Counted</th></tr>
             </thead>
             <tbody>
               {submitItems.map((it: any) => (
