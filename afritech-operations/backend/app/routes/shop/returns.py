@@ -226,11 +226,9 @@ def approve_return(row_id):
             exchange_sale = _create_exchange_sale(row, sale, exchange_payload)
             difference = _money(exchange_sale.total_amount or 0)
             if difference >= refund:
-                row.exchange_credit = _money(difference - refund)
                 row.refund_amount = _money(0)
                 refund = _money(0)
             else:
-                row.exchange_credit = _money(0)
                 row.refund_amount = _money(refund - difference)
                 refund = row.refund_amount
 
@@ -463,6 +461,9 @@ def _create_exchange_sale(row, original, payload):
 
     trade_in = _money(row.refund_amount or 0)
     total = _money(sale.total_amount)
+    # How much of the replacement is covered by the returned goods. The rest
+    # is either paid by the customer or refunded when the trade-in is larger.
+    sale.exchange_credit = min(trade_in, total)
     payments = payload.get('payments') or []
     if payments:
         _apply_payments(sale, payments, payload)

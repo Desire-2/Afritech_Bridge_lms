@@ -324,8 +324,8 @@ class TestReturnsIntegrity:
         assert round(float(exchange['amount_paid']), 2) == 24000.0
         assert round(float(exchange['amount_due']), 2) == 0.0
         assert round(float(exchange['change_given']), 2) == 0.0
+        assert round(float(exchange['exchange_credit']), 2) == 18000.0
         assert round(float(body['return']['refund_amount']), 2) == 0.0
-        assert round(float(body['return']['exchange_credit']), 2) == 6000.0
         assert _balance(outgoing['id'], out_variant['id'], hq) == 5
         assert _balance(incoming['id'], in_variant['id'], hq) == 4
 
