@@ -84,7 +84,7 @@ export default function BulkStockIntakePage() {
   const { data, error: loadError, loading, reload } = useFetch<any>(
     canReceive ? '/api/shop/barcode-labels' : '',
     [q],
-    { q: q || undefined },
+    { q: q || undefined, order: 'created' },
   );
   const rows: Variation[] = data?.items || [];
 
@@ -122,6 +122,21 @@ export default function BulkStockIntakePage() {
       } catch { /* the new-model panel stays hidden without options */ }
     })();
   }, [canReceive]);
+
+  // Products can be created in the catalogue (or another intake tab) while
+  // this picker is open. Refresh when the operator comes back to the page so
+  // the new product is selectable without a manual reload.
+  useEffect(() => {
+    if (!canReceive) return;
+    const refresh = () => reload();
+    const onVisible = () => { if (!document.hidden) refresh(); };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [canReceive, reload]);
 
   const categories = useMemo(() => {
     const map = new Map<string, string>();
@@ -242,6 +257,10 @@ export default function BulkStockIntakePage() {
       });
       setResult(d.intake);
       setStep(4);
+      // The receipt may have created products, variation identities and
+      // barcodes. Refresh the picker immediately so "Receive another box"
+      // starts from the real catalogue instead of a stale list.
+      reload();
     } catch (err: any) {
       setError(err.message || 'The receipt could not be posted.');
     } finally {

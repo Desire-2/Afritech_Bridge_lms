@@ -321,6 +321,19 @@ class TestBulkIntakeCreatesNewModel:
         assert movement.movement_type == 'purchase'
         assert int(movement.quantity) == 4
 
+        # The new product must be visible in the catalogue and at the top of
+        # the receiving picker immediately after the receipt commits.
+        listed = client.get('/api/shop/products', headers=admin_hdr,
+                            query_string={'q': new_product['name']})
+        assert listed.status_code == 200, listed.get_data(as_text=True)
+        assert any(row['id'] == product.id for row in listed.get_json()['items'])
+        labels = client.get('/api/shop/barcode-labels', headers=admin_hdr,
+                            query_string={'order': 'created'})
+        assert labels.status_code == 200, labels.get_data(as_text=True)
+        first = labels.get_json()['items'][0]
+        assert first['product_id'] == product.id
+        assert first['variant_id'] == variant.id
+
     def test_intake_rolls_back_the_new_product_when_a_later_line_fails(self, client, admin_hdr):
         new_product, *_ = self._new_product_payload(client, admin_hdr)
         before = ShopProduct.query.count()

@@ -188,6 +188,20 @@ function CatalogInner() {
     { page, per_page: 15, q: q || undefined, status: status || undefined });
   const items = data?.items || [];
 
+  // A product may be created from guided stock intake while this page is
+  // open. Refresh when the operator returns so the catalogue reflects the
+  // receipt without a manual browser reload.
+  useEffect(() => {
+    const refresh = () => reload();
+    const onVisible = () => { if (!document.hidden) refresh(); };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [reload]);
+
   const [open, setOpen] = useState(false);
   const [cats, setCats] = useState<any[]>([]);
   const [brands, setBrands] = useState<any[]>([]);
@@ -590,7 +604,7 @@ function CatalogInner() {
           .map((row) => (row.attribute_id === '__new'
             ? { name: String(row.attribute).trim(), value: String(row.value).trim() }
             : { attribute_id: Number(row.attribute_id), value: String(row.value).trim() }));
-        body.bundle_items = bundleRows
+        body.bundle_items = !editForm.is_bundle ? [] : bundleRows
           .filter((row) => row.component_product_id)
           .map((row) => ({
             component_product_id: Number(row.component_product_id),

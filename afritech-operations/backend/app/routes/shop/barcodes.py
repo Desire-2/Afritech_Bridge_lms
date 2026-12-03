@@ -297,9 +297,14 @@ def barcode_label_options():
     """
     from ...models import ShopInventoryBalance
     branch_id = request.args.get('branch_id', type=int)
-    q = (ShopProduct.query
-         .filter(ShopProduct.status == 'active')
-         .order_by(ShopProduct.name))
+    # The receiving screen asks for newest-first, so a product that was just
+    # created from inside the intake form is visible without hunting through
+    # the alphabetical list (which is capped at 300 rows).
+    q = ShopProduct.query.filter(ShopProduct.status == 'active')
+    if request.args.get('order') == 'created':
+        q = q.order_by(ShopProduct.created_at.desc(), ShopProduct.id.desc())
+    else:
+        q = q.order_by(ShopProduct.name)
     term = (request.args.get('q') or '').strip()
     if term:
         like = f'%{term}%'
