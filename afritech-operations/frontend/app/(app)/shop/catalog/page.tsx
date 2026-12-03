@@ -239,6 +239,11 @@ function CatalogInner() {
   const [editForm, setEditForm] = useState<any>({ ...emptyEditForm });
   /** Snapshot of the loaded values, so only real money changes carry a reason. */
   const [editOrig, setEditOrig] = useState<any>({ ...emptyEditForm });
+  /** Variations edited alongside the product; each row owns its price and cost. */
+  const [editVariants, setEditVariants] = useState<any[]>([]);
+  const [editVariantsOrig, setEditVariantsOrig] = useState<any[]>([]);
+  /** False when the detail payload omitted variations; never send [] then. */
+  const [editVariantsReady, setEditVariantsReady] = useState(false);
   const [editLoading, setEditLoading] = useState(false);
   const [editBusy, setEditBusy] = useState(false);
   const [editErr, setEditErr] = useState('');
@@ -392,6 +397,9 @@ function CatalogInner() {
     setEditErr('');
     setEditForm({ ...emptyEditForm });
     setEditOrig({ ...emptyEditForm });
+    setEditVariants([]);
+    setEditVariantsOrig([]);
+    setEditVariantsReady(false);
     setEditAttributes([]);
     setBundleRows([]);
     setBundleQuery('');
@@ -435,6 +443,23 @@ function CatalogInner() {
       };
       setEditForm(prefilled);
       setEditOrig(prefilled);
+      // Inactive variations are historical rows; they are not part of the
+      // editable set and must stay retired when the form is saved.
+      const variantsAvailable = Array.isArray(p.variants);
+      setEditVariantsReady(variantsAvailable);
+      const loadedVariants = (variantsAvailable ? p.variants : [])
+        .filter((v: any) => v.is_active !== false)
+        .map((v: any) => ({
+          key: `variant-${v.id}`,
+          id: v.id,
+          name: v.name || '',
+          sku: v.sku || '',
+          barcode: v.barcode || '',
+          selling_price: v.selling_price ?? '',
+          purchase_cost: v.purchase_cost ?? '',
+        }));
+      setEditVariants(loadedVariants);
+      setEditVariantsOrig(loadedVariants.map((row) => ({ ...row })));
       setAttributeDefs(a.items || []);
       setEditAttributes((p.attributes || []).map((row: any) => ({
         key: `attr-${row.attribute_id}`,
@@ -554,12 +579,44 @@ function CatalogInner() {
     setBundleRows((rows) => rows.filter((row) => row.key !== key));
   }
 
+  function addEditVariant() {
+    setEditVariants((rows) => [...rows, {
+      key: `variant-new-${Date.now()}-${rows.length}`,
+      id: null,
+      name: '',
+      sku: '',
+      barcode: '',
+      selling_price: editForm.selling_price !== '' ? editForm.selling_price : '',
+      purchase_cost: '',
+    }]);
+  }
+
+  function setEditVariant(index: number, key: string, value: any) {
+    setEditVariants((rows) => rows.map((row, i) => (
+      i === index ? { ...row, [key]: value } : row)));
+  }
+
+  function removeEditVariant(index: number) {
+    setEditVariants((rows) => rows.filter((_, i) => i !== index));
+  }
+
   async function saveEdit(e?: React.FormEvent) {
     e?.preventDefault();
     if (editId === null || editBusy || editLoading) return;
     setEditBusy(true);
     setEditErr('');
     try {
+      const variantRows = editVariants
+        .map((row) => ({ ...row, name: String(row.name || '').trim() }))
+        .filter((row) => row.name);
+      const unpriced = variantRows.find((row) => row.selling_price === ''
+        || row.selling_price === null || row.selling_price === undefined
+        || !Number.isFinite(Number(row.selling_price))
+        || Number(row.selling_price) < 0);
+      if (unpriced) {
+        setEditErr(`Variation “${unpriced.name}” needs its own selling price.`);
+        return;
+      }
       const body: any = {
         name: String(editForm.name || '').trim(),
         description: editForm.description || '',
@@ -591,7 +648,7 @@ function CatalogInner() {
           body.min_selling_price = editForm.min_selling_price === ''
             ? null : moneyNum(editForm.min_selling_price);
         }
-        if (('selling_price' in body || 'purchase_cost' in body) && String(editForm.reason || '').trim()) {
+        if (moneyTouched && String(editForm.reason || '').trim()) {
           body.reason = String(editForm.reason).trim();
         }
       }
@@ -613,9 +670,33 @@ function CatalogInner() {
             quantity: Math.max(1, Number(row.quantity) || 1),
           }));
       }
+      if (canManageMoney && editVariantsReady) {
+        // Existing rows carry their SKU so the backend updates them in place;
+        // blank SKUs on new rows are minted server-side. A row removed here is
+        // retired rather than deleted, preserving its stock and sales history.
+        body.variants = variantRows.map((row) => {
+          const entry: any = {
+            name: row.name,
+            selling_price: Number(row.selling_price),
+          };
+          if (row.sku) entry.sku = row.sku;
+          if (canSeeCost) {
+            entry.purchase_cost = (row.purchase_cost === '' || row.purchase_cost === null
+              || row.purchase_cost === undefined)
+              ? null
+              : Number(row.purchase_cost);
+          }
+          return entry;
+        });
+      }
       const res: any = await api(`/api/shop/products/${editId}`, { method: 'PATCH', body });
       setEditOpen(false);
-      if (detailId === editId) setDetail((d: any) => (d ? { ...d, ...(res?.product || {}) } : d));
+      if (detailId === editId) {
+        // The PATCH payload carries the product but not its variation rows;
+        // reload the detail so the read-only table shows the new prices.
+        setDetail((d: any) => (d ? { ...d, ...(res?.product || {}) } : d));
+        openDetail(editId);
+      }
       reload();
       showFlash('ok', 'Product updated.');
     } catch (err: any) {
@@ -1000,9 +1081,16 @@ function CatalogInner() {
 
   const variantsOfDetail: any[] = detail?.variants || [];
   const showVariantCost = variantsOfDetail.some((v) => v.purchase_cost !== undefined);
+  const variantMoneyTouched = canManageMoney && editVariants.some((row) => {
+    const original = editVariantsOrig.find((item) => item.key === row.key);
+    if (!original) return true;
+    return moneyNum(row.selling_price) !== moneyNum(original.selling_price)
+      || moneyNum(row.purchase_cost) !== moneyNum(original.purchase_cost);
+  });
   const moneyTouched = canManageMoney && (
     moneyNum(editForm.selling_price) !== moneyNum(editOrig.selling_price) ||
-    moneyNum(editForm.purchase_cost) !== moneyNum(editOrig.purchase_cost)
+    moneyNum(editForm.purchase_cost) !== moneyNum(editOrig.purchase_cost) ||
+    variantMoneyTouched
   );
   const missingRequired = REQUIRED_FIELDS.map((f) => ({
     label: f.label,
@@ -1330,7 +1418,7 @@ function CatalogInner() {
                 <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => removeVariant(i)}><i className="bi bi-trash" /></button>
               </div>
               <div className="row">
-                <div className="col-md-6"><Field label="Variant name" required><TextInput value={v.name} onChange={(e) => setVariant(i, 'name', e.target.value)} /></Field></div>
+                <div className="col-md-6"><Field label="Variant name" required hint="Give each design or colour its own row — for example Girls design, Men's design or Golden."><TextInput value={v.name} placeholder="e.g. Girls design, Men's design, Golden" onChange={(e) => setVariant(i, 'name', e.target.value)} /></Field></div>
                 <div className="col-md-6"><Field label="Variant SKU"><TextInput value={v.sku} onChange={(e) => setVariant(i, 'sku', e.target.value)} placeholder="Defaults to SKU-1, SKU-2…" /></Field></div>
               </div>
               <div className="row">
@@ -1373,7 +1461,7 @@ function CatalogInner() {
                 </div>
                 <div className="col-md-4"><Field label="Selling price (RWF)" required hint="Each variation must carry its own price."><TextInput type="number" step="0.01" min="0" required value={v.selling_price} onChange={(e) => setVariant(i, 'selling_price', e.target.value)} /></Field></div>
                 {canSeeCost && (
-                  <div className="col-md-4"><Field label="Purchase cost (RWF)"><TextInput type="number" step="0.01" min="0" value={v.purchase_cost} onChange={(e) => setVariant(i, 'purchase_cost', e.target.value)} /></Field></div>
+                  <div className="col-md-4"><Field label="Purchase cost (RWF)" hint="May differ for every variation."><TextInput type="number" step="0.01" min="0" value={v.purchase_cost} onChange={(e) => setVariant(i, 'purchase_cost', e.target.value)} /></Field></div>
                 )}
               </div>
             </div>
@@ -1764,13 +1852,19 @@ function CatalogInner() {
             {canManageMoney ? (
               <div className="row">
                 <div className="col-md-4">
-                  <Field label="Selling price (RWF)">
+                  <Field label={editVariants.length ? 'Default selling price (RWF)' : 'Selling price (RWF)'}
+                    hint={editVariants.length
+                      ? 'New variations start from this price; each variation below keeps its own.'
+                      : undefined}>
                     <TextInput type="number" step="0.01" min="0" value={editForm.selling_price}
                       onChange={(e) => setE('selling_price', e.target.value)} />
                   </Field>
                 </div>
                 <div className="col-md-4">
-                  <Field label="Purchase cost (RWF)">
+                  <Field label={editVariants.length ? 'Default purchase cost (RWF)' : 'Purchase cost (RWF)'}
+                    hint={editVariants.length
+                      ? 'Used only when a variation leaves its own cost blank.'
+                      : undefined}>
                     <TextInput type="number" step="0.01" min="0" value={editForm.purchase_cost}
                       onChange={(e) => setE('purchase_cost', e.target.value)} />
                   </Field>
@@ -1797,6 +1891,89 @@ function CatalogInner() {
                 Prices are managed by a user with pricing permission — they are not editable here.
               </p>
             )}
+
+            {editVariantsReady && (<>
+            <div className="mt-3 mb-2">
+              <div className="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                  <h6 className="fw-semibold mb-0">Variations</h6>
+                  <div className="small text-muted">
+                    Each variation is a separate sellable item with its own selling price
+                    {canSeeCost ? ' and purchase cost' : ''}.
+                  </div>
+                </div>
+                {canManageMoney && (
+                  <button type="button" className="btn btn-sm btn-outline-secondary" onClick={addEditVariant}>
+                    <i className="bi bi-plus-lg me-1" />Add variation
+                  </button>
+                )}
+              </div>
+            </div>
+            {editVariants.length === 0 && (
+              <p className="small text-muted mb-3">
+                No variations — this product is sold as a single item.
+              </p>
+            )}
+            {editVariants.map((v, i) => (
+              <div className="border rounded p-3 mb-2" key={v.key}>
+                <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                  <span className="small fw-semibold">
+                    Variation {i + 1}
+                    {v.sku && <span className="text-muted fw-normal ms-2">{v.sku}</span>}
+                  </span>
+                  {canManageMoney && (
+                    <button type="button" className="btn btn-sm btn-outline-danger border-0"
+                      aria-label={`Remove variation ${v.name || i + 1}`}
+                      onClick={() => removeEditVariant(i)}>
+                      <i className="bi bi-trash" />
+                    </button>
+                  )}
+                </div>
+                <div className="row">
+                  <div className="col-md-4">
+                    <Field label="Variation name" required
+                      hint="For example Girls design, Men's design or Golden.">
+                      <TextInput value={v.name} disabled={!canManageMoney}
+                        placeholder="e.g. Girls design, Men's design, Golden"
+                        onChange={(e) => setEditVariant(i, 'name', e.target.value)} />
+                    </Field>
+                  </div>
+                  <div className="col-md-3">
+                    <Field label="SKU" hint={v.id ? undefined : 'Generated when saved.'}>
+                      <TextInput value={v.sku} disabled={!canManageMoney}
+                        placeholder="Auto-generated"
+                        onChange={(e) => setEditVariant(i, 'sku', e.target.value)} />
+                    </Field>
+                  </div>
+                  <div className="col-md-2">
+                    <Field label="Selling (RWF)" required>
+                      <TextInput type="number" step="0.01" min="0" required
+                        value={v.selling_price} disabled={!canManageMoney}
+                        onChange={(e) => setEditVariant(i, 'selling_price', e.target.value)} />
+                    </Field>
+                  </div>
+                  {canSeeCost && (
+                    <div className="col-md-3">
+                      <Field label="Purchase cost (RWF)">
+                        <TextInput type="number" step="0.01" min="0"
+                          value={v.purchase_cost} disabled={!canManageMoney}
+                          onChange={(e) => setEditVariant(i, 'purchase_cost', e.target.value)} />
+                      </Field>
+                    </div>
+                  )}
+                </div>
+                {v.barcode && (
+                  <div className="small text-muted">Barcode {v.barcode}</div>
+                )}
+              </div>
+            ))}
+            {canManageMoney && editVariants.some((v) => v.id) && (
+              <div className="form-text mb-3">
+                Removing an existing variation retires it from the POS but keeps its sales and stock history.
+              </div>
+            )}
+            </>)}
+
             <div className="row">
               <div className="col-md-4">
                 <Field label="Minimum stock level">

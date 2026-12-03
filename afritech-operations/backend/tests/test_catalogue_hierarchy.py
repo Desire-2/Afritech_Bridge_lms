@@ -10,7 +10,8 @@ import uuid
 from app.extensions import db
 from app.models import (
     ShopBarcodeIdentifier, ShopInventoryBalance, ShopProduct,
-    ShopProductVariant, ShopSale, ShopSaleItem, ShopStockMovement,
+    ShopProductPriceHistory, ShopProductVariant, ShopSale, ShopSaleItem,
+    ShopStockMovement,
 )
 
 from .test_shop import (
@@ -240,6 +241,78 @@ class TestVariationPrices:
         assert float(old_line.unit_price) == 18000
         latest = ShopSale.query.order_by(ShopSale.id.desc()).first()
         assert float(latest.items[0].unit_price) == 25000
+
+    def test_each_variation_can_carry_its_own_purchase_cost(self, client, admin_hdr):
+        category, product_type, brand, model = _hierarchy(client, admin_hdr)
+        payload = _product_payload(category, product_type, brand, model)
+        payload['variants'][0]['purchase_cost'] = 30000
+        payload['variants'][1]['purchase_cost'] = 36000
+        r = client.post('/api/shop/products', headers=admin_hdr, json=payload)
+        assert r.status_code == 201, r.get_data(as_text=True)
+        product = r.get_json()['product']
+
+        detail = client.get(f'/api/shop/products/{product["id"]}', headers=admin_hdr)
+        assert detail.status_code == 200
+        costs = {v['name']: v['purchase_cost']
+                 for v in detail.get_json()['product']['variants']}
+        assert costs == {'Black': 30000, 'Gold': 36000}
+
+    def test_editing_variations_logs_each_price_and_cost_change(self, client, admin_hdr):
+        product, variant = _create_product(client, admin_hdr, price=18000, stock=1)
+        detail = client.get(f'/api/shop/products/{product["id"]}', headers=admin_hdr)
+        assert detail.status_code == 200
+        variant = detail.get_json()['product']['variants'][0]
+        db.session.get(ShopProductVariant, variant['id']).purchase_cost = 12000
+        db.session.commit()
+
+        body = {'reason': 'supplier update', 'variants': [{
+            'name': variant['name'], 'sku': variant['sku'],
+            'selling_price': 24000, 'purchase_cost': 15000,
+        }]}
+        r = client.patch(f'/api/shop/products/{product["id"]}', headers=admin_hdr,
+                         json=body)
+        assert r.status_code == 200, r.get_data(as_text=True)
+        saved = r.get_json()['product']
+
+        # Saving the same numbers again must not invent a second price change.
+        again = client.patch(f'/api/shop/products/{product["id"]}', headers=admin_hdr,
+                             json=body)
+        assert again.status_code == 200, again.get_data(as_text=True)
+
+        history = ShopProductPriceHistory.query.filter_by(
+            product_id=product['id'], variant_id=variant['id']).all()
+        fields = sorted(row.field for row in history)
+        assert fields == ['variant_purchase_cost', 'variant_selling_price']
+        assert all(row.reason == 'supplier update' for row in history)
+        by_field = {row.field: row for row in history}
+        assert float(by_field['variant_selling_price'].old_value) == 18000
+        assert float(by_field['variant_selling_price'].new_value) == 24000
+        assert float(by_field['variant_purchase_cost'].old_value) == 12000
+        assert float(by_field['variant_purchase_cost'].new_value) == 15000
+
+        detail = client.get(f'/api/shop/products/{product["id"]}', headers=admin_hdr)
+        saved_variant = detail.get_json()['product']['variants'][0]
+        assert saved_variant['selling_price'] == 24000
+        assert saved_variant['purchase_cost'] == 15000
+
+    def test_variation_purchase_cost_must_be_a_non_negative_number(self, client, admin_hdr):
+        product, variant = _create_product(client, admin_hdr, price=18000)
+        detail = client.get(f'/api/shop/products/{product["id"]}', headers=admin_hdr)
+        assert detail.status_code == 200
+        variant = detail.get_json()['product']['variants'][0]
+
+        for bad_cost in (-1, 'not-a-number'):
+            r = client.patch(f'/api/shop/products/{product["id"]}', headers=admin_hdr,
+                             json={'variants': [{
+                                 'name': variant['name'], 'sku': variant['sku'],
+                                 'purchase_cost': bad_cost,
+                             }]})
+            assert r.status_code == 400, r.get_data(as_text=True)
+            assert r.get_json()['code'] == 'invalid_cost'
+
+        detail = client.get(f'/api/shop/products/{product["id"]}', headers=admin_hdr)
+        unchanged = detail.get_json()['product']['variants'][0]
+        assert unchanged['selling_price'] == 18000
 
     def test_pos_refuses_a_variation_with_no_stored_price(self, client, admin_hdr):
         product, variant = _create_product(client, admin_hdr, stock=2)

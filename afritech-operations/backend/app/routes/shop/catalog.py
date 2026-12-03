@@ -550,13 +550,17 @@ def _apply_product_attributes(product, entries):
             ShopProductAttributeValue(attribute_id=attribute_id, value=value))
 
 
-def _apply_variants(product, entries, allow_shared=False):
+def _apply_variants(product, entries, allow_shared=False, reason=None):
     """Reconcile the product's variants against the payload.
 
     Entries are matched by SKU: existing rows are updated, new ones are
     created, and variants left out of the payload are retired
     (``is_active=False``) instead of deleted — a retired variant may still
     carry years of sales history and stock movements.
+
+    Each variation owns its selling price *and* purchase cost. Editing either
+    one logs a variant-scoped price history row, so a product with several
+    variations keeps an independent audit trail per row.
     """
     if entries is None:
         return
@@ -595,6 +599,7 @@ def _apply_variants(product, entries, allow_shared=False):
             db.session.add(variant)
         variant.name = name
         variant.attributes = entry.get('attributes') or variant.attributes or {}
+        old_price = variant.selling_price
         price_supplied = 'selling_price' in entry and entry.get('selling_price') not in (None, '')
         if price_supplied:
             try:
@@ -605,6 +610,10 @@ def _apply_variants(product, entries, allow_shared=False):
             if price_value < 0:
                 raise ShopStockError('Variant price cannot be negative', 400,
                                      'invalid_price')
+            if not is_new_variant:
+                _record_price_history(product, 'variant_selling_price',
+                                      old_price, price_value, reason,
+                                      variant_id=variant.id)
             variant.selling_price = price_value
         elif variant.selling_price is None:
             # A variation is the only sellable identity in the shop: it can
@@ -616,7 +625,24 @@ def _apply_variants(product, entries, allow_shared=False):
                     'selling_price_required')
             variant.selling_price = product.selling_price
         if 'purchase_cost' in entry:
-            variant.purchase_cost = entry.get('purchase_cost')
+            raw_cost = entry.get('purchase_cost')
+            if raw_cost in (None, ''):
+                cost_value = None
+            else:
+                try:
+                    cost_value = float(raw_cost)
+                except (TypeError, ValueError):
+                    raise ShopStockError('Variant purchase cost must be a number',
+                                         400, 'invalid_cost')
+                if cost_value < 0:
+                    raise ShopStockError(
+                        'Variant purchase cost cannot be negative', 400,
+                        'invalid_cost')
+            if not is_new_variant:
+                _record_price_history(product, 'variant_purchase_cost',
+                                      variant.purchase_cost, cost_value, reason,
+                                      variant_id=variant.id)
+            variant.purchase_cost = cost_value
         if {'barcode', 'barcode_format', 'barcode_type'} & set(entry):
             _apply_barcode_payload(variant, entry, is_product=False,
                                    allow_shared=allow_shared)
@@ -666,7 +692,17 @@ def _apply_bundle(product, entries):
 def _record_price_history(product, field, old, new, reason, variant_id=None):
     if old is None and new is None:
         return
-    if old is not None and new is not None and str(old) == str(new):
+
+    def same_money(left, right):
+        try:
+            return float(left) == float(right)
+        except (TypeError, ValueError):
+            return str(left) == str(right)
+
+    # Numeric columns come back as ``Decimal('50000.0000')`` while a form
+    # sends ``50000.0``. Compare the amounts, not their textual spelling, so
+    # re-saving a product never invents a price change.
+    if old is not None and new is not None and same_money(old, new):
         return
     db.session.add(ShopProductPriceHistory(
         product_id=product.id, variant_id=variant_id, field=field,
@@ -1550,7 +1586,8 @@ def update_product(product_id):
     try:
         _apply_product_attributes(product, data.get('attributes'))
         _apply_variants(product, data.get('variants'),
-                                allow_shared=bool(data.get('allow_shared_barcode')))
+                        allow_shared=bool(data.get('allow_shared_barcode')),
+                        reason=reason)
         _apply_bundle(product, data.get('bundle_items'))
     except ShopStockError as error:
         return _stock_error(error)
