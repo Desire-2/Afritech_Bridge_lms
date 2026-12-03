@@ -222,10 +222,10 @@ class TestWeeklyPlanActivityUpdateValidation:
 
     def test_activity_date_outside_plan_week_is_400(self, client):
         token = _login(client, 'instructor@afritech.dev')
-        plan, activity_id = self._plan_with_activity(client, token, '2026-11-30', '2026-12-06')
+        plan, activity_id = self._plan_with_activity(client, token, '2027-05-03', '2027-05-09')
         r = client.put(
             f"/api/instructors/weekly-plans/{plan['id']}/activities/{activity_id}",
-            headers=_hdr(token), json={'activity_date': '2026-12-20'})
+            headers=_hdr(token), json={'activity_date': '2027-05-20'})
         assert r.status_code == 400, r.get_data(as_text=True)
         assert 'inside the plan week' in r.get_json()['error']
 
