@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   title: 'AfriTech Bridge Operations',
   description: 'Internal business management system for AfriTech Bridge',
   icons: {
-    icon: '/logo.jpg',
+    icon: '/favicon.ico',
     apple: '/logo.jpg',
   },
 };
