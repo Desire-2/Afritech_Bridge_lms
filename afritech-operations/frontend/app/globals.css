@@ -1296,3 +1296,44 @@ a:hover { color: var(--bs-link-hover-color); }
   .wm-table td { border: 0; padding: 0.2rem 0; }
   .wm-table td:last-child { margin-top: 0.5rem; }
 }
+
+/* ---------- Selection / bulk action bars (catalogue + intake + labels) ---------- */
+.selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.65rem 0.9rem;
+  margin-bottom: 0.85rem;
+  background: var(--brand-50);
+  border: 1px solid var(--brand-100);
+  border-radius: 10px;
+  color: var(--text);
+}
+.selection-bar-count { font-size: 13px; font-weight: 650; color: var(--brand); }
+.selection-bar-meta { font-size: 12px; color: var(--text-2); }
+.selection-bar .btn { white-space: nowrap; }
+.selectable-table thead th { vertical-align: middle; }
+.selectable-table .select-col { width: 44px; text-align: center; }
+.selectable-table .form-check-input { cursor: pointer; margin-top: 0; }
+.selectable-table tr.is-selected > td { background: #F6FAFF; }
+.selectable-table tr.is-selected > td:first-child { box-shadow: inset 3px 0 0 var(--accent-2); }
+.table-sticky-head thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-2);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+.row-muted > td { color: var(--text-2); }
+.kbd-hint {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  padding: 0.1rem 0.35rem;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text-3);
+}

@@ -170,6 +170,48 @@ class TestCatalogueDeletes:
         r = client.delete('/api/shop/products/999999', headers=admin_hdr)
         assert r.status_code == 404
 
+    def test_bulk_archive_is_atomic_and_idempotent(self, client, admin_hdr):
+        first, _ = _create_product(client, admin_hdr, stock=0)
+        second, _ = _create_product(client, admin_hdr, stock=0)
+        ids = [first['id'], second['id']]
+
+        r = client.post('/api/shop/products/bulk-archive', headers=admin_hdr,
+                        json={'ids': ids})
+        assert r.status_code == 200, r.get_data(as_text=True)
+        body = r.get_json()
+        assert body['archived_count'] == 2
+        assert body['already_archived_count'] == 0
+        assert ShopProduct.query.get(first['id']).status == 'archived'
+        assert ShopProduct.query.get(second['id']).status == 'archived'
+
+        # Repeating the action is harmless and reports nothing newly archived.
+        r = client.post('/api/shop/products/bulk-archive', headers=admin_hdr,
+                        json={'ids': ids + [first['id']]})
+        assert r.status_code == 200, r.get_data(as_text=True)
+        assert r.get_json()['archived_count'] == 0
+        assert r.get_json()['already_archived_count'] == 2
+
+        # If any id cannot be resolved, nothing is archived — not even rows
+        # that were still active in the same request.
+        third, _ = _create_product(client, admin_hdr, stock=0)
+        r = client.post('/api/shop/products/bulk-archive', headers=admin_hdr,
+                        json={'ids': [third['id'], 999999]})
+        assert r.status_code == 404, r.get_data(as_text=True)
+        assert r.get_json()['code'] == 'products_not_found'
+        assert ShopProduct.query.get(third['id']).status != 'archived'
+
+        r = client.post('/api/shop/products/bulk-archive', headers=admin_hdr,
+                        json={'ids': []})
+        assert r.status_code == 400
+
+    def test_attendant_cannot_bulk_archive(self, client, admin_hdr):
+        product, _ = _create_product(client, admin_hdr, stock=0)
+        hdr = _hdr_for(client, admin_hdr, 'shop_attendant')
+        r = client.post('/api/shop/products/bulk-archive', headers=hdr,
+                        json={'ids': [product['id']]})
+        assert r.status_code == 403
+        assert ShopProduct.query.get(product['id']).status != 'archived'
+
     def test_attendant_cannot_delete_products_or_taxonomy(
             self, client, admin_hdr):
         product, _variant = _create_product(client, admin_hdr, stock=0)

@@ -1637,6 +1637,62 @@ def delete_product(product_id):
     return jsonify({'product': payload_for(product), 'archived': True})
 
 
+@bp.post('/products/bulk-archive')
+@require_permission('shop.products.archive')
+def bulk_archive_products():
+    """Archive several products in one transaction.
+
+    The catalogue list can archive a page of products at once. Every status
+    change and its audit row are committed together: if a row cannot be
+    resolved, none of the products are touched. Already-archived rows are
+    harmless no-ops so a repeated action stays idempotent.
+    """
+    data = parse_json()
+    raw_ids = data.get('ids')
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return json_error('ids must be a non-empty list of product IDs', 400)
+    if len(raw_ids) > 200:
+        return json_error('A bulk archive can include at most 200 products', 400)
+
+    ids = []
+    for value in raw_ids:
+        # bool is an int in Python, but is never a valid product ID.
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            return json_error('ids must contain positive product IDs', 400)
+        if value not in ids:
+            ids.append(value)
+
+    products = ShopProduct.query.filter(ShopProduct.id.in_(ids)).all()
+    by_id = {row.id: row for row in products}
+    missing = [product_id for product_id in ids if product_id not in by_id]
+    if missing:
+        return json_error('One or more products no longer exist', 404,
+                          code='products_not_found', details={'ids': missing})
+
+    to_archive = [by_id[product_id] for product_id in ids
+                  if by_id[product_id].status != 'archived']
+    already = [product_id for product_id in ids
+               if by_id[product_id].status == 'archived']
+
+    try:
+        for product in to_archive:
+            previous = payload_for(product)
+            product.status = 'archived'
+            audit('shop_product_archived', 'shop_product', product.id,
+                  previous_value=previous, new_value=payload_for(product))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+
+    return jsonify({
+        'archived': [row.id for row in to_archive],
+        'already_archived': already,
+        'archived_count': len(to_archive),
+        'already_archived_count': len(already),
+    })
+
+
 # ── variants ─────────────────────────────────────────────────────────────────
 
 @bp.patch('/variants/<int:variant_id>')

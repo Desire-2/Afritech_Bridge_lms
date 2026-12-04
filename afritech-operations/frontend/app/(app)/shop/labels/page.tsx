@@ -6,7 +6,7 @@ import { api, can } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useFetch } from '@/lib/use-fetch';
 import { P } from '@/lib/permissions';
-import { PageHeader, Loading, ErrorAlert, EmptyState } from '@/components/ui';
+import { PageHeader, Loading, ErrorAlert, EmptyState, SelectAllCheckbox } from '@/components/ui';
 import { Field, TextInput, SelectInput } from '@/components/form';
 import { barcodeSvg } from '@/lib/barcode-render';
 
@@ -58,6 +58,7 @@ export default function BarcodeLabelsPage() {
   const canEdit = can(user, P.shopProductsEdit) || can(user, P.shopProductsCreate);
 
   const [q, setQ] = useState('');
+  const [codeOnly, setCodeOnly] = useState(false);
   const [mode, setMode] = useState<'variation' | 'unit' | 'custom'>('variation');
   const [copies, setCopies] = useState(1);
   const [columns, setColumns] = useState(3);
@@ -74,8 +75,14 @@ export default function BarcodeLabelsPage() {
     { q: q || undefined },
   );
   const rows: LabelRow[] = data?.items || [];
-  const chosen = rows.filter((row) => selected[keyOf(row)]);
   const withCode = rows.filter((row) => row.barcode).length;
+  const visibleRows = codeOnly ? rows.filter((row) => !!row.barcode) : rows;
+  const chosen = rows.filter((row) => selected[keyOf(row)]);
+  const chosenWithCode = chosen.filter((row) => row.barcode);
+  const selectableRows = visibleRows.filter((row) => !!row.barcode);
+  const selectedVisibleCount = selectableRows.filter((row) => selected[keyOf(row)]).length;
+  const allVisibleSelected = selectableRows.length > 0 && selectedVisibleCount === selectableRows.length;
+  const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
 
   const totalLabels = useMemo(
     () => labels?.reduce((sum, row) => sum + row.copies, 0) || 0,
@@ -83,16 +90,31 @@ export default function BarcodeLabelsPage() {
   );
 
   function toggle(row: LabelRow) {
-    setSelected((current) => ({ ...current, [keyOf(row)]: !current[keyOf(row)] }));
+    if (!row.barcode) return;
+    setSelected((current) => {
+      const next = { ...current };
+      const key = keyOf(row);
+      if (next[key]) delete next[key];
+      else next[key] = true;
+      return next;
+    });
   }
 
-  function selectAll(value: boolean) {
-    const next: Record<string, boolean> = {};
-    rows.forEach((row) => {
-      if (value && !row.barcode) return;
-      next[keyOf(row)] = value;
+  function selectRows(targets: LabelRow[], value: boolean) {
+    setSelected((current) => {
+      const next = { ...current };
+      targets.forEach((row) => {
+        if (!row.barcode) return;
+        const key = keyOf(row);
+        if (value) next[key] = true;
+        else delete next[key];
+      });
+      return next;
     });
-    setSelected(next);
+  }
+
+  function clearSelection() {
+    setSelected({});
   }
 
   async function preview() {
@@ -190,70 +212,125 @@ export default function BarcodeLabelsPage() {
         <div className="col-xl-7">
           <div className="card">
             <div className="card-header d-flex flex-wrap gap-2 align-items-center justify-content-between">
-              <div className="fw-semibold">Choose variations</div>
-              <div className="d-flex gap-2">
-                <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => selectAll(true)}>
-                  Select all with code
-                </button>
-                <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => selectAll(false)}>
-                  Clear
-                </button>
+              <div>
+                <div className="fw-semibold">Choose variations</div>
+                <div className="small text-muted">Select the variations to include on this label sheet.</div>
+              </div>
+              <div className="d-flex align-items-center gap-2">
+                <span className="badge border bg-secondary-subtle text-secondary">{withCode} with codes</span>
+                <span className="badge border bg-primary-subtle text-primary" role="status" aria-live="polite" aria-atomic="true">
+                  {chosenWithCode.length} selected
+                </span>
               </div>
             </div>
             <div className="card-body">
-              <div className="d-flex flex-wrap gap-2 mb-3">
+              <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
+                <label className="visually-hidden" htmlFor="labels-search">Search products, SKU or barcode</label>
                 <input
+                  id="labels-search"
                   className="form-control form-control-sm"
                   style={{ maxWidth: 320 }}
                   placeholder="Search product, SKU or barcode…"
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
                 />
-                <span className="badge bg-info-subtle text-info border border-info-subtle">{withCode} with codes</span>
-                <span className="badge bg-secondary-subtle text-secondary border border-secondary-subtle">{chosen.length} selected</span>
+                <div className="form-check form-switch mb-0">
+                  <input
+                    id="labels-code-only"
+                    className="form-check-input"
+                    type="checkbox"
+                    checked={codeOnly}
+                    onChange={(e) => setCodeOnly(e.target.checked)}
+                  />
+                  <label className="form-check-label small text-muted" htmlFor="labels-code-only">Show only with code</label>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-primary"
+                  disabled={!selectableRows.length || allVisibleSelected}
+                  onClick={() => selectRows(selectableRows, true)}
+                >
+                  <i className="bi bi-check2-square me-1" aria-hidden="true" />
+                  Select shown ({selectableRows.length})
+                </button>
+                <button type="button" className="btn btn-sm btn-outline-secondary" disabled={!chosen.length} onClick={clearSelection}>
+                  Clear
+                </button>
+              </div>
+              <div className="small text-muted mb-2">
+                Showing <b className="text-body">{visibleRows.length}</b> of <b className="text-body">{rows.length}</b> variations.
+                {rows.length > withCode && (
+                  <span> {rows.length - withCode} missing a code can be fixed in the catalogue.</span>
+                )}
               </div>
 
               {loading ? (
                 <Loading label="Loading variations…" />
               ) : rows.length === 0 ? (
                 <EmptyState message="No sellable variations" hint="Create products in the catalogue first." />
+              ) : visibleRows.length === 0 ? (
+                <EmptyState message="No variations with a code" hint="Turn off “Show only with code” or add barcodes in the catalogue." />
               ) : (
-                <div className="table-responsive" style={{ maxHeight: 430 }}>
-                  <table className="table table-sm align-middle mb-0">
-                    <thead className="table-light" style={{ position: 'sticky', top: 0 }}>
+                <div className="table-responsive table-sticky-head" style={{ maxHeight: 430 }}>
+                  <table className="table table-sm align-middle mb-0 selectable-table">
+                    <thead>
                       <tr>
-                        <th style={{ width: 34 }} />
-                        <th>Product / variation</th>
-                        <th>SKU</th>
-                        <th>Barcode</th>
-                        <th className="text-end">On hand</th>
-                        {mode === 'custom' && <th style={{ width: 92 }}>Copies</th>}
+                        <th scope="col" className="select-col">
+                          <SelectAllCheckbox
+                            id="labels-select-all"
+                            label={allVisibleSelected ? 'Clear all shown variations' : 'Select all shown variations with a code'}
+                            checked={allVisibleSelected}
+                            indeterminate={someVisibleSelected}
+                            disabled={!selectableRows.length}
+                            onChange={(e) => selectRows(selectableRows, e.target.checked)}
+                          />
+                        </th>
+                        <th scope="col">Product / variation</th>
+                        <th scope="col">SKU</th>
+                        <th scope="col">Barcode</th>
+                        <th scope="col" className="text-end">On hand</th>
+                        {mode === 'custom' && <th scope="col" style={{ width: 92 }}>Copies</th>}
                       </tr>
                     </thead>
                     <tbody>
-                      {rows.map((row) => {
+                      {visibleRows.map((row) => {
                         const key = keyOf(row);
+                        const hasCode = !!row.barcode;
                         return (
-                          <tr key={key}>
-                            <td>
+                          <tr key={key} className={`${selected[key] ? 'is-selected' : ''} ${!hasCode ? 'row-muted' : ''}`}>
+                            <td className="select-col">
                               <input
                                 type="checkbox"
                                 className="form-check-input"
                                 checked={!!selected[key]}
-                                disabled={!row.barcode}
+                                disabled={!hasCode}
+                                aria-label={`Select ${row.product}${row.variant ? ` ${row.variant}` : ''}`}
                                 onChange={() => toggle(row)}
                               />
                             </td>
                             <td>
-                              <div className="fw-semibold">{row.product}</div>
-                              {row.variant && <div className="small text-muted">{row.variant}</div>}
-                              {row.attribute_text && (
-                                <div className="small text-muted">{row.attribute_text}</div>
+                              {hasCode ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-link p-0 text-start text-decoration-none"
+                                  aria-pressed={!!selected[key]}
+                                  onClick={() => toggle(row)}
+                                >
+                                  <span className="fw-semibold">{row.product}</span>
+                                  {row.variant && <span className="small text-muted d-block">{row.variant}</span>}
+                                  {row.attribute_text && <span className="small text-muted d-block">{row.attribute_text}</span>}
+                                </button>
+                              ) : (
+                                <>
+                                  <div className="fw-semibold">{row.product}</div>
+                                  {row.variant && <div className="small text-muted">{row.variant}</div>}
+                                  {row.attribute_text && <div className="small text-muted">{row.attribute_text}</div>}
+                                </>
                               )}
                             </td>
                             <td className="font-monospace small">{row.sku}</td>
                             <td className="font-monospace small">
-                              {row.barcode || <span className="text-danger">missing</span>}
+                              {row.barcode || <span className="badge border bg-warning-subtle text-warning">Missing code</span>}
                             </td>
                             <td className="text-end">{row.on_hand}</td>
                             {mode === 'custom' && (
@@ -264,6 +341,8 @@ export default function BarcodeLabelsPage() {
                                   max={200}
                                   className="form-control form-control-sm"
                                   value={customCopies[key] ?? copies}
+                                  disabled={!hasCode}
+                                  aria-label={`Copies for ${row.name}`}
                                   onChange={(e) => setCustomCopies((c) => ({
                                     ...c, [key]: Math.max(1, Math.min(200, Number(e.target.value) || 1)),
                                   }))}

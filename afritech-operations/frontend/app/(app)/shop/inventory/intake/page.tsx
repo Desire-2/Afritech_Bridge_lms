@@ -6,7 +6,7 @@ import { api, can, fmtMoney } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useFetch } from '@/lib/use-fetch';
 import { P } from '@/lib/permissions';
-import { PageHeader, Loading, ErrorAlert, EmptyState } from '@/components/ui';
+import { PageHeader, Loading, ErrorAlert, EmptyState, SelectAllCheckbox } from '@/components/ui';
 import { Field, TextInput, SelectInput, TextArea } from '@/components/form';
 
 type Variation = {
@@ -153,14 +153,60 @@ export default function BulkStockIntakePage() {
     (!category || String(r.category_id) === category)
     && (!brand || String(r.brand_id) === brand));
   const chosen = rows.filter((r) => selected[keyOf(r)]);
+  const selectedCount = chosen.length;
+  const shownSelectedCount = filtered.filter((r) => selected[keyOf(r)]).length;
+  const allShownSelected = filtered.length > 0 && shownSelectedCount === filtered.length;
+  const someShownSelected = shownSelectedCount > 0 && !allShownSelected;
+  const hasFilters = !!(q || category || brand);
 
   function toggle(row: Variation) {
-    const key = keyOf(row);
-    setSelected((s) => ({ ...s, [key]: !s[key] }));
-    setLines((current) => current[key] ? current : {
-      ...current,
-      [key]: { quantity: '1', unit_cost: canSeeCost ? '' : '0' },
+    setSelected((s) => {
+      const next = { ...s };
+      const key = keyOf(row);
+      if (next[key]) delete next[key];
+      else next[key] = true;
+      return next;
     });
+    setLines((current) => current[keyOf(row)] ? current : {
+      ...current,
+      [keyOf(row)]: { quantity: '1', unit_cost: canSeeCost ? '' : '0' },
+    });
+  }
+
+  /** Select or clear a set of variations in one action (header, filters, product group). */
+  function selectRows(targets: Variation[], value: boolean) {
+    if (!targets.length) return;
+    setSelected((current) => {
+      const next = { ...current };
+      targets.forEach((row) => {
+        const key = keyOf(row);
+        if (value) next[key] = true;
+        else delete next[key];
+      });
+      return next;
+    });
+    if (value) {
+      setLines((current) => {
+        const next = { ...current };
+        targets.forEach((row) => {
+          const key = keyOf(row);
+          if (!next[key]) next[key] = { quantity: '1', unit_cost: canSeeCost ? '' : '0' };
+        });
+        return next;
+      });
+    }
+  }
+
+  function clearSelection() {
+    setSelected({});
+    setLines({});
+    setError('');
+  }
+
+  function clearFilters() {
+    setQ('');
+    setCategory('');
+    setBrand('');
   }
 
   function setLine(key: string, patch: Partial<LineState>) {
@@ -335,7 +381,7 @@ export default function BulkStockIntakePage() {
                 {index < STEPS.length - 1 && <i className="bi bi-chevron-right text-muted small" />}
               </div>
             ))}
-            <div className="ms-auto d-flex gap-3">
+            <div className="ms-auto d-flex gap-3" role="status" aria-live="polite" aria-atomic="true">
               <span className="small text-muted">Selected <b className="text-body">{lineCount}</b></span>
               <span className="small text-muted">Units <b className="text-body">{units}</b></span>
               {canSeeCost && <span className="small text-muted">Cost <b className="text-body">{fmtMoney(total)}</b></span>}
@@ -380,53 +426,89 @@ export default function BulkStockIntakePage() {
           <div className="col-lg-8">
             <div className="card">
               <div className="card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
-                <div className="fw-semibold">Products & variations</div>
-                <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setSelected({})}>
-                  Clear selection
-                </button>
+                <div>
+                  <div className="fw-semibold">Products & variations</div>
+                  <div className="small text-muted">Choose the exact variations in this box. Selection stays as you filter.</div>
+                </div>
+                <span className="badge border bg-primary-subtle text-primary">{selectedCount} selected</span>
               </div>
               <div className="card-body">
-                <div className="d-flex flex-wrap gap-2 mb-3">
+                <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
+                  <label className="visually-hidden" htmlFor="intake-search">Search products, SKU or barcode</label>
                   <input
+                    id="intake-search"
                     className="form-control form-control-sm"
                     style={{ maxWidth: 260 }}
                     placeholder="Search product, SKU or barcode…"
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
                   />
-                  <select className="form-select form-select-sm" style={{ maxWidth: 180 }} value={category} onChange={(e) => setCategory(e.target.value)}>
+                  <label className="visually-hidden" htmlFor="intake-category">Filter by category</label>
+                  <select id="intake-category" className="form-select form-select-sm" style={{ maxWidth: 180 }} value={category} onChange={(e) => setCategory(e.target.value)}>
                     <option value="">All categories</option>
                     {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
-                  <select className="form-select form-select-sm" style={{ maxWidth: 160 }} value={brand} onChange={(e) => setBrand(e.target.value)}>
+                  <label className="visually-hidden" htmlFor="intake-brand">Filter by brand</label>
+                  <select id="intake-brand" className="form-select form-select-sm" style={{ maxWidth: 160 }} value={brand} onChange={(e) => setBrand(e.target.value)}>
                     <option value="">All brands</option>
                     {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                   </select>
-                  <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => {
-                    const next = { ...selected };
-                    filtered.forEach((r) => { next[keyOf(r)] = true; });
-                    setSelected(next);
-                    setLines((current) => {
-                      const merged = { ...current };
-                      filtered.forEach((r) => {
-                        const key = keyOf(r);
-                        if (!merged[key]) merged[key] = { quantity: '1', unit_cost: canSeeCost ? '' : '0' };
-                      });
-                      return merged;
-                    });
-                  }}>
-                    Select shown
+                  <button type="button" className="btn btn-sm btn-outline-primary"
+                    disabled={!filtered.length || allShownSelected}
+                    onClick={() => selectRows(filtered, true)}>
+                    <i className="bi bi-check2-square me-1" aria-hidden="true" />Select shown ({filtered.length})
                   </button>
+                  <button type="button" className="btn btn-sm btn-outline-secondary"
+                    disabled={!selectedCount}
+                    onClick={clearSelection}>
+                    Clear selection
+                  </button>
+                </div>
+
+                <div className="d-flex flex-wrap align-items-center gap-2 mb-2 small text-muted">
+                  <span>Showing <b className="text-body">{filtered.length}</b> of <b className="text-body">{rows.length}</b> variations</span>
+                  {hasFilters && (
+                    <div className="d-flex flex-wrap gap-1">
+                      {q && (
+                        <span className="badge border bg-secondary-subtle text-secondary">
+                          “{q}”
+                          <button type="button" className="btn-close btn-close-sm ms-1" aria-label="Clear search filter" onClick={() => setQ('')} />
+                        </span>
+                      )}
+                      {category && (
+                        <span className="badge border bg-secondary-subtle text-secondary">
+                          {categories.find((c) => c.id === category)?.name || 'Category'}
+                          <button type="button" className="btn-close btn-close-sm ms-1" aria-label="Clear category filter" onClick={() => setCategory('')} />
+                        </span>
+                      )}
+                      {brand && (
+                        <span className="badge border bg-secondary-subtle text-secondary">
+                          {brands.find((b) => b.id === brand)?.name || 'Brand'}
+                          <button type="button" className="btn-close btn-close-sm ms-1" aria-label="Clear brand filter" onClick={() => setBrand('')} />
+                        </span>
+                      )}
+                      <button type="button" className="btn btn-link btn-sm p-0" onClick={clearFilters}>Clear all filters</button>
+                    </div>
+                  )}
                 </div>
 
                 {loading ? <Loading label="Loading catalogue…" /> : filtered.length === 0 ? (
                   <EmptyState message="No variations match" hint="Try another search, category or brand." />
                 ) : (
-                  <div className="table-responsive" style={{ maxHeight: 520 }}>
-                    <table className="table table-sm align-middle mb-0">
-                      <thead className="table-light" style={{ position: 'sticky', top: 0 }}>
+                  <div className="table-responsive table-sticky-head" style={{ maxHeight: 520 }}>
+                    <table className="table table-sm align-middle mb-0 selectable-table">
+                      <thead>
                         <tr>
-                          <th style={{ width: 34 }} />
+                          <th scope="col" className="select-col">
+                            <SelectAllCheckbox
+                              id="intake-select-all"
+                              label={allShownSelected ? 'Clear all shown variations' : 'Select all shown variations'}
+                              checked={allShownSelected}
+                              indeterminate={someShownSelected}
+                              disabled={!filtered.length}
+                              onChange={(e) => selectRows(filtered, e.target.checked)}
+                            />
+                          </th>
                           <th scope="col">Product / variation</th>
                           <th scope="col">Category</th>
                           <th scope="col">SKU</th>
@@ -435,22 +517,39 @@ export default function BulkStockIntakePage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {filtered.map((row) => {
+                        {filtered.map((row, index) => {
                           const key = keyOf(row);
+                          const sameProduct = filtered.filter((r) => r.product_id === row.product_id);
+                          const isFirstOfProduct = filtered.findIndex((r) => r.product_id === row.product_id) === index;
+                          const moreForProduct = sameProduct.filter((r) => !selected[keyOf(r)]);
                           return (
-                            <tr key={key} className={selected[key] ? 'table-active' : ''}>
-                              <td>
+                            <tr key={key} className={selected[key] ? 'is-selected' : ''}>
+                              <td className="select-col">
                                 <input type="checkbox" className="form-check-input"
-                                  checked={!!selected[key]} onChange={() => toggle(row)} />
+                                  checked={!!selected[key]}
+                                  aria-label={`Select ${row.product}${row.variant ? ` ${row.variant}` : ''}`}
+                                  onChange={() => toggle(row)} />
                               </td>
                               <td>
-                                <div className="fw-semibold">{row.product}</div>
-                                {row.variant && <div className="small text-muted">{row.variant}</div>}
-                                {row.attribute_text && <div className="small text-muted">{row.attribute_text}</div>}
+                                <button type="button" className="btn btn-link p-0 text-start text-decoration-none"
+                                  aria-pressed={!!selected[key]}
+                                  onClick={() => toggle(row)}>
+                                  <span className="fw-semibold">{row.product}</span>
+                                  {row.variant && <span className="small text-muted d-block">{row.variant}</span>}
+                                  {row.attribute_text && <span className="small text-muted d-block">{row.attribute_text}</span>}
+                                </button>
+                                {isFirstOfProduct && sameProduct.length > 1 && moreForProduct.length > 0 && (
+                                  <button type="button" className="btn btn-link btn-sm p-0 ms-2 small"
+                                    onClick={() => selectRows(moreForProduct, true)}>
+                                    + select {moreForProduct.length} more variation{moreForProduct.length === 1 ? '' : 's'}
+                                  </button>
+                                )}
                               </td>
                               <td className="small text-muted">{row.category || '—'}</td>
                               <td className="font-monospace small">{row.sku}</td>
-                              <td className="font-monospace small">{row.barcode || <span className="text-danger">will generate</span>}</td>
+                              <td className="font-monospace small">
+                                {row.barcode || <span className="small text-muted">generated on post</span>}
+                              </td>
                               <td className="text-end">{row.on_hand}</td>
                             </tr>
                           );
@@ -460,11 +559,14 @@ export default function BulkStockIntakePage() {
                   </div>
                 )}
               </div>
-              <div className="card-footer d-flex justify-content-between align-items-center">
-                <span className="small text-muted">{lineCount} line(s) selected</span>
+              <div className="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span className="small text-muted" role="status" aria-live="polite" aria-atomic="true">
+                  {lineCount} variation{lineCount === 1 ? '' : 's'} selected
+                  {selectedCount > shownSelectedCount && ` · ${selectedCount - shownSelectedCount} outside the current filter`}
+                </span>
                 <button type="button" className="btn btn-primary" disabled={!lineCount}
                   onClick={() => { setError(''); setStep(2); }}>
-                  Continue to quantities <i className="bi bi-arrow-right ms-1" />
+                  Continue to quantities <i className="bi bi-arrow-right ms-1" aria-hidden="true" />
                 </button>
               </div>
             </div>

@@ -3,11 +3,12 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { toast } from 'sonner';
 import { useFetch } from '@/lib/use-fetch';
 import { ApiClientError, api, can, fmtDateTime, fmtMoney } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { P } from '@/lib/permissions';
-import { PageHeader, Loading, ErrorAlert, EmptyState, Pagination, Modal, Badge, ConfirmDialog } from '@/components/ui';
+import { PageHeader, Loading, ErrorAlert, EmptyState, Pagination, Modal, Badge, ConfirmDialog, SelectAllCheckbox } from '@/components/ui';
 import { Field, TextInput, SelectInput, TextArea } from '@/components/form';
 import { BarcodeInput, BarcodeScanner, BarcodeStatus } from '@/components/shop';
 import {
@@ -187,6 +188,80 @@ function CatalogInner() {
   const { data, error, loading, reload } = useFetch('/api/shop/products', [page, q, status],
     { page, per_page: 15, q: q || undefined, status: status || undefined });
   const items = data?.items || [];
+  const selectedList = items.filter((p: any) => selectedIds[p.id]);
+  const selectedCount = selectedList.length;
+  const archivableSelected = selectedList.filter((p: any) => p.status !== 'archived');
+  const allVisibleSelected = items.length > 0 && items.every((p: any) => selectedIds[p.id]);
+  const someVisibleSelected = selectedCount > 0 && !allVisibleSelected;
+
+  useEffect(() => {
+    // Changing the visible result set makes row-level selection ambiguous.
+    setSelectedIds({});
+  }, [page, q, status]);
+
+  function toggleSelected(id: number) {
+    setSelectedIds((current) => ({ ...current, [id]: !current[id] }));
+  }
+
+  function toggleSelectVisible() {
+    if (allVisibleSelected) {
+      setSelectedIds((current) => {
+        const next = { ...current };
+        items.forEach((p: any) => { delete next[p.id]; });
+        return next;
+      });
+      return;
+    }
+    setSelectedIds((current) => {
+      const next = { ...current };
+      items.forEach((p: any) => { next[p.id] = true; });
+      return next;
+    });
+  }
+
+  function clearSelection() {
+    setSelectedIds({});
+  }
+
+  async function bulkArchiveSelected() {
+    const targets = archivableSelected;
+    if (targets.length === 0) {
+      setBulkConfirmOpen(false);
+      clearSelection();
+      showFlash('ok', 'Selected products are already archived.');
+      return;
+    }
+    setBulkArchiving(true);
+    try {
+      const res: any = await api('/api/shop/products/bulk-archive', {
+        method: 'POST',
+        body: { ids: targets.map((p: any) => p.id) },
+      });
+      const archivedCount = Number(res?.archived_count || 0);
+      const alreadyCount = Number(res?.already_archived_count || 0);
+
+      if (detailId && targets.some((p: any) => p.id === detailId) && (archivedCount || alreadyCount)) {
+        setDetail((d: any) => (d ? { ...d, status: 'archived' } : d));
+      }
+      clearSelection();
+      setBulkConfirmOpen(false);
+      reload();
+
+      const parts: string[] = [];
+      if (archivedCount) parts.push(`${archivedCount} archived`);
+      if (alreadyCount) parts.push(`${alreadyCount} already archived`);
+      const message = parts.join(' · ') || 'No products were archived.';
+      showFlash('ok', message);
+      toast.success(message);
+    } catch (err: any) {
+      const message = (err instanceof ApiClientError && err.data?.error) || err?.message || 'The selected products could not be archived.';
+      showFlash('error', message);
+      toast.error(message);
+      throw err; // keep ConfirmDialog open so the operator can retry/cancel
+    } finally {
+      setBulkArchiving(false);
+    }
+  }
 
   // A product may be created from guided stock intake while this page is
   // open. Refresh when the operator returns so the catalogue reflects the
@@ -262,6 +337,11 @@ function CatalogInner() {
   const [histPage, setHistPage] = useState(1);
   const [histLoading, setHistLoading] = useState(false);
   const [histError, setHistError] = useState('');
+
+  // Bulk selection (archive). Selection is scoped to the current list view.
+  const [selectedIds, setSelectedIds] = useState<Record<number, boolean>>({});
+  const [bulkArchiving, setBulkArchiving] = useState(false);
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
 
   // ?new=1 opens the create modal, &barcode=… prefills and checks it. The key
   // is tracked so a Register link from this same page re-triggers the flow;
@@ -1121,8 +1201,9 @@ function CatalogInner() {
 
       <div className="card mb-3">
         <div className="card-body py-2 d-flex align-items-center flex-wrap gap-2">
-          <i className="bi bi-search text-muted me-1" />
-          <input className="form-control form-control-sm border-0 shadow-none" placeholder="Search name, SKU or barcode…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+          <i className="bi bi-search text-muted me-1" aria-hidden="true" />
+          <label className="visually-hidden" htmlFor="catalog-search">Search name, SKU or barcode</label>
+          <input id="catalog-search" className="form-control form-control-sm border-0 shadow-none" placeholder="Search name, SKU or barcode…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
           <select className="form-select form-select-sm" style={{ width: 220 }} value={status}
             onChange={(e) => { setStatus(e.target.value); setPage(1); }} aria-label="Filter by status">
             <option value="">All statuses (hides archived)</option>
@@ -1138,13 +1219,57 @@ function CatalogInner() {
       {loading && <Loading />}
       {!loading && !error && items.length === 0 && <EmptyState message="No products found" />}
 
+      {!loading && !error && items.length > 0 && canArchive && status !== 'archived' && (
+        <div className="selection-bar">
+          <div className="min-w-0">
+            <div className="selection-bar-count" role="status" aria-live="polite" aria-atomic="true">
+              {selectedCount} of {items.length} products on this page selected
+            </div>
+            <div className="selection-bar-meta">
+              Archiving removes products from the catalogue and POS picker. Sales and stock history stay intact.
+            </div>
+          </div>
+          <div className="d-flex gap-2 flex-wrap">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              disabled={!selectedCount || bulkArchiving}
+              onClick={clearSelection}
+            >
+              Clear selection
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-danger"
+              disabled={!archivableSelected.length || bulkArchiving}
+              onClick={() => setBulkConfirmOpen(true)}
+            >
+              <i className="bi bi-archive me-1" aria-hidden="true" />
+              Archive selected{archivableSelected.length ? ` (${archivableSelected.length})` : ''}
+            </button>
+          </div>
+        </div>
+      )}
+
       {!loading && !error && items.length > 0 && (
         <>
           <div className="card">
             <div className="table-responsive">
-              <table className="table table-hover mb-0">
+              <table className="table table-hover mb-0 selectable-table">
                 <thead>
                   <tr>
+                    {canArchive && status !== 'archived' && (
+                      <th scope="col" className="select-col">
+                        <SelectAllCheckbox
+                          id="catalog-select-all"
+                          label={allVisibleSelected ? 'Clear selection on this page' : 'Select all products on this page'}
+                          checked={allVisibleSelected}
+                          indeterminate={someVisibleSelected}
+                          disabled={items.length === 0}
+                          onChange={toggleSelectVisible}
+                        />
+                      </th>
+                    )}
                     <th scope="col">Name</th><th scope="col">SKU</th><th scope="col">Barcode</th><th scope="col">Category</th><th scope="col">Brand</th>
                     <th scope="col" className="text-end">Selling price</th>
                     <th scope="col">Status</th><th />
@@ -1152,33 +1277,49 @@ function CatalogInner() {
                 </thead>
                 <tbody>
                   {items.map((p: any) => (
-                    <tr key={p.id} style={{ cursor: 'pointer' }} onClick={() => openDetail(p)}>
+                    <tr
+                      key={p.id}
+                      style={{ cursor: 'pointer' }}
+                      className={selectedIds[p.id] ? 'is-selected' : ''}
+                      onClick={() => openDetail(p)}
+                    >
+                      {canArchive && status !== 'archived' && (
+                        <td className="select-col" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            className="form-check-input"
+                            checked={!!selectedIds[p.id]}
+                            onChange={() => toggleSelected(p.id)}
+                            aria-label={`Select ${p.name}`}
+                          />
+                        </td>
+                      )}
                       <td className="fw-semibold">{p.name}</td>
-                      <td>{p.sku}</td>
-                      <td>{p.barcode || '—'}</td>
-                      <td>{p.category || '—'}</td>
-                      <td>{p.brand || '—'}</td>
+                      <td className="font-monospace small">{p.sku}</td>
+                      <td className="font-monospace small">{p.barcode || <span className="text-muted">—</span>}</td>
+                      <td>{p.category || <span className="text-muted">—</span>}</td>
+                      <td>{p.brand || <span className="text-muted">—</span>}</td>
                       <td className="text-end money fw-semibold">{fmtMoney(p.selling_price)}</td>
                       <td><Badge status={p.status} /></td>
-                      <td className="text-end">
+                      <td className="text-end" onClick={(e) => e.stopPropagation()}>
                         <div className="d-flex justify-content-end gap-1 flex-wrap">
-                          <button className="btn btn-sm btn-outline-secondary" onClick={(e) => { e.stopPropagation(); openDetail(p); }}>View</button>
+                          <button className="btn btn-sm btn-outline-secondary" onClick={() => openDetail(p)}>View</button>
                           {canEdit && (
-                            <button className="btn btn-sm btn-outline-secondary" title="Edit product"
-                              onClick={(e) => { e.stopPropagation(); openEdit(p); }}>
-                              <i className="bi bi-pencil" />
+                            <button className="btn btn-sm btn-outline-secondary" title="Edit product" aria-label={`Edit ${p.name}`}
+                              onClick={() => openEdit(p)}>
+                              <i className="bi bi-pencil" aria-hidden="true" />
                             </button>
                           )}
                           {canArchive && (p.status === 'archived' ? (
-                            <button className="btn btn-sm btn-outline-success" title="Restore product"
+                            <button className="btn btn-sm btn-outline-success" title="Restore product" aria-label={`Restore ${p.name}`}
                               disabled={actionBusy === p.id}
-                              onClick={(e) => { e.stopPropagation(); restoreProduct(p); }}>
-                              <i className="bi bi-arrow-clockwise" />
+                              onClick={() => restoreProduct(p)}>
+                              <i className="bi bi-arrow-clockwise" aria-hidden="true" />
                             </button>
                           ) : (
-                            <button className="btn btn-sm btn-outline-danger" title="Archive product"
-                              onClick={(e) => { e.stopPropagation(); setConfirmTarget(p); }}>
-                              <i className="bi bi-archive" />
+                            <button className="btn btn-sm btn-outline-danger" title="Archive product" aria-label={`Archive ${p.name}`}
+                              onClick={() => setConfirmTarget(p)}>
+                              <i className="bi bi-archive" aria-hidden="true" />
                             </button>
                           ))}
                         </div>
@@ -2236,6 +2377,15 @@ function CatalogInner() {
         confirmLabel="Archive"
         onConfirm={archiveProduct}
         onClose={() => setConfirmTarget(null)}
+      />
+
+      <ConfirmDialog
+        show={bulkConfirmOpen}
+        title="Archive selected products"
+        message={`Archive ${archivableSelected.length} selected product${archivableSelected.length === 1 ? '' : 's'}? They will leave the catalogue, the POS and new purchase orders until restored. Sales and stock history stay intact.`}
+        confirmLabel={bulkArchiving ? 'Archiving…' : `Archive ${archivableSelected.length} product${archivableSelected.length === 1 ? '' : 's'}`}
+        onConfirm={bulkArchiveSelected}
+        onClose={() => { if (!bulkArchiving) setBulkConfirmOpen(false); }}
       />
     </div>
   );

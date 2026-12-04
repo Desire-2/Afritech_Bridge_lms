@@ -15,6 +15,45 @@ export function PageHeader({ title, subtitle, actions, eyebrow }: { title: strin
   );
 }
 
+/**
+ * Select-all control for the list tables. Keeps the native checkbox
+ * semantics (including indeterminate state) while giving every picker the
+ * same keyboard and screen-reader behaviour.
+ */
+export function SelectAllCheckbox({
+  id,
+  label,
+  checked,
+  indeterminate = false,
+  disabled = false,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  checked: boolean;
+  indeterminate?: boolean;
+  disabled?: boolean;
+  onChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = indeterminate && !checked;
+  }, [indeterminate, checked]);
+
+  return (
+    <input
+      ref={ref}
+      id={id}
+      type="checkbox"
+      className="form-check-input"
+      checked={checked}
+      disabled={disabled}
+      onChange={onChange}
+      aria-label={label}
+    />
+  );
+}
+
 export function Loading({ label = 'Loading…' }: { label?: string }) {
   return (
     <div className="d-flex justify-content-center align-items-center py-5 text-muted">
