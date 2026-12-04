@@ -188,6 +188,12 @@ function CatalogInner() {
   const { data, error, loading, reload } = useFetch('/api/shop/products', [page, q, status],
     { page, per_page: 15, q: q || undefined, status: status || undefined });
   const items = data?.items || [];
+
+  // Bulk selection (archive). Selection is scoped to the current list view.
+  const [selectedIds, setSelectedIds] = useState<Record<number, boolean>>({});
+  const [bulkArchiving, setBulkArchiving] = useState(false);
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+
   const selectedList = items.filter((p: any) => selectedIds[p.id]);
   const selectedCount = selectedList.length;
   const archivableSelected = selectedList.filter((p: any) => p.status !== 'archived');
@@ -337,11 +343,6 @@ function CatalogInner() {
   const [histPage, setHistPage] = useState(1);
   const [histLoading, setHistLoading] = useState(false);
   const [histError, setHistError] = useState('');
-
-  // Bulk selection (archive). Selection is scoped to the current list view.
-  const [selectedIds, setSelectedIds] = useState<Record<number, boolean>>({});
-  const [bulkArchiving, setBulkArchiving] = useState(false);
-  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
 
   // ?new=1 opens the create modal, &barcode=… prefills and checks it. The key
   // is tracked so a Register link from this same page re-triggers the flow;
