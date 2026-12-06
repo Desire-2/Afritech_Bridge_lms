@@ -16,6 +16,7 @@ import {
   canAccessInstructorPortal,
   getDashboardRoute,
   isSharedInstructorWorkspacePath,
+  resolvePostLoginPath,
   roleMatches,
   safeInternalPath,
 } from '../src/lib/role-access';
@@ -117,4 +118,34 @@ test('safeInternalPath blocks open redirects and auth loops', () => {
   assert.equal(safeInternalPath('/\\evil.example'), null);
   assert.equal(safeInternalPath('/auth/login'), null);
   assert.equal(safeInternalPath(null), null);
+});
+
+test('post-login redirect keeps allowed requested pages', () => {
+  assert.equal(
+    resolvePostLoginPath('student', '/student/courses'),
+    '/student/courses'
+  );
+  assert.equal(
+    resolvePostLoginPath('instructor', '/instructor/grading/assignment/3'),
+    '/instructor/grading/assignment/3'
+  );
+  assert.equal(
+    resolvePostLoginPath('admin', '/instructor/assessment-intelligence?tab=reviews'),
+    '/instructor/assessment-intelligence?tab=reviews'
+  );
+});
+
+test('post-login redirect falls back to the role dashboard', () => {
+  assert.equal(resolvePostLoginPath('student', '/admin/dashboard'), STUDENT_DASHBOARD);
+  assert.equal(resolvePostLoginPath('instructor', '/student/dashboard'), INSTRUCTOR_DASHBOARD);
+  assert.equal(resolvePostLoginPath('admin', '/instructor/courses'), ADMIN_DASHBOARD);
+  assert.equal(resolvePostLoginPath('student', null), STUDENT_DASHBOARD);
+  assert.equal(resolvePostLoginPath('instructor'), INSTRUCTOR_DASHBOARD);
+});
+
+test('post-login redirect ignores unsafe and auth destinations', () => {
+  assert.equal(resolvePostLoginPath('student', 'https://evil.example'), STUDENT_DASHBOARD);
+  assert.equal(resolvePostLoginPath('student', '//evil.example'), STUDENT_DASHBOARD);
+  assert.equal(resolvePostLoginPath('student', '/auth/login'), STUDENT_DASHBOARD);
+  assert.equal(resolvePostLoginPath('intern', '/student/dashboard'), '/');
 });

@@ -1,14 +1,13 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useAuth } from '@/contexts/AuthContext';
 import { useIsClient, ClientOnly } from '@/lib/hydration-helper';
 import { ApiErrorHandler } from '@/lib/error-handler';
-import { RolePermissions } from '@/lib/permissions';
-import { safeInternalPath, canAccessAppPath } from '@/lib/role-access';
+import { resolvePostLoginPath, safeInternalPath } from '@/lib/role-access';
 import { ChangePasswordModal } from '@/components/auth/ChangePasswordModal';
 
 export default function LoginForm() {
@@ -36,6 +35,27 @@ export default function LoginForm() {
   const [showPasswordChangeModal, setShowPasswordChangeModal] = useState(false);
   const [pendingRedirect, setPendingRedirect] = useState<string | null>(null);
 
+  // Guards against two redirects firing for one login (the submit handler and
+  // the "already authenticated" effect can both decide to navigate).
+  const hasRedirectedRef = useRef(false);
+
+  /**
+   * Navigate to the requested page when the role may open it, otherwise to the
+   * role's own dashboard. Uses `replace` so the login page is not left in the
+   * browser history (pressing Back should not return to a signed-in login form).
+   */
+  const redirectAfterLogin = useCallback(
+    (role: string | null | undefined) => {
+      if (hasRedirectedRef.current) return;
+
+      const target = resolvePostLoginPath(role, safeRedirectPath);
+      hasRedirectedRef.current = true;
+      console.log(`LoginForm: Redirecting ${role ?? 'unknown role'} to ${target}`);
+      router.replace(target);
+    },
+    [router, safeRedirectPath]
+  );
+
   
   // Validation states
   const [identifierTouched, setIdentifierTouched] = useState(false);
@@ -50,10 +70,10 @@ export default function LoginForm() {
     if (isClient && !isLoading && !initialAuthCheckComplete) {
       setInitialAuthCheckComplete(true);
       
-      // If user is authenticated but on login page, they might want to login as different user
+      // The redirect effect below handles authenticated visitors (honouring
+      // `force=true` so they can switch accounts if they explicitly asked to).
       if (isAuthenticated && user) {
-        console.log('LoginForm: User already authenticated. Show option to continue or logout.');
-        // Don't redirect immediately - let them choose
+        console.log('LoginForm: User already authenticated; resolving role dashboard.');
       } else {
         console.log('LoginForm: User not authenticated, showing login form');
       }
@@ -139,12 +159,35 @@ export default function LoginForm() {
       setAuthCheckTimeout(0);
     }
 
-    // GuestGuard will handle the redirect, so we don't need to do it here
-    // Just log the state
-    if (isClient && isAuthenticated && !isLoading && user) {
-      console.log(`LoginForm: User authenticated as ${user.role}, GuestGuard will handle redirect`);
+    // If the visitor is already signed in (or just finished signing in), send
+    // them to the page they asked for or their role dashboard. `force=true`
+    // opts out so the user can switch accounts, and the password-change modal
+    // must finish first.
+    if (
+      isClient &&
+      initialAuthCheckComplete &&
+      isAuthenticated &&
+      !isLoading &&
+      user &&
+      !isSubmitting &&
+      !forceLogin &&
+      !showPasswordChangeModal
+    ) {
+      redirectAfterLogin(user.role);
     }
-  }, [isClient, isAuthenticated, isLoading, user, logout, authCheckTimeout]);
+  }, [
+    isClient,
+    isAuthenticated,
+    isLoading,
+    user,
+    logout,
+    authCheckTimeout,
+    initialAuthCheckComplete,
+    isSubmitting,
+    forceLogin,
+    showPasswordChangeModal,
+    redirectAfterLogin,
+  ]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -194,47 +237,18 @@ export default function LoginForm() {
       
       console.log('LoginForm: Login successful');
       
-      // Check if password change is required
-      if (authData.must_change_password || authData.user.must_change_password) {
+      const role = authData?.user?.role ?? user?.role ?? null;
+
+      // First-time users must change their password before entering the app.
+      if (authData?.must_change_password || authData?.user?.must_change_password) {
         console.log('LoginForm: Password change required, showing modal');
-        
-        const roleDashboard = RolePermissions.getDashboardRoute(authData.user.role);
-        const requestedRoute =
-          safeRedirectPath && canAccessAppPath(authData.user.role, safeRedirectPath)
-            ? safeRedirectPath
-            : null;
-        const targetRoute = requestedRoute || roleDashboard;
-        
-        setPendingRedirect(targetRoute);
+        setPendingRedirect(resolvePostLoginPath(role, safeRedirectPath));
         setShowPasswordChangeModal(true);
         setIsSubmitting(false);
         return;
       }
-      
-      // Determine where to redirect after login
-      let targetRoute = '/student/dashboard'; // Default fallback
-      
-      if (authData && authData.user) {
-        // Only use a redirect parameter the user's role may actually open.
-        if (safeRedirectPath && canAccessAppPath(authData.user.role, safeRedirectPath)) {
-          targetRoute = safeRedirectPath;
-          console.log(`LoginForm: Redirecting to saved path: ${targetRoute}`);
-        } else {
-          // Otherwise use the role-based dashboard
-          targetRoute = RolePermissions.getDashboardRoute(authData.user.role);
-          console.log(`LoginForm: Redirecting ${authData.user.role} to ${targetRoute}`);
-        }
-      } else if (safeRedirectPath) {
-        // If we have a redirect path but no user data, use the redirect
-        targetRoute = safeRedirectPath;
-        console.log(`LoginForm: Redirecting to saved path (no user data): ${targetRoute}`);
-      }
-      
-      // Use router.push for client-side navigation to preserve React state
-      // Add a small delay to ensure state has updated
-      setTimeout(() => {
-        router.push(targetRoute);
-      }, 200);
+
+      redirectAfterLogin(role);
       
     } catch (err: any) {
       console.error('Login submission error:', err);
@@ -713,10 +727,11 @@ export default function LoginForm() {
         isOpen={showPasswordChangeModal}
         onClose={() => {
           setShowPasswordChangeModal(false);
-          // After password change, redirect to the intended destination
-          if (pendingRedirect) {
-            router.push(pendingRedirect);
-          }
+          setPendingRedirect(null);
+          // After password change, redirect to the intended destination.
+          if (hasRedirectedRef.current) return;
+          hasRedirectedRef.current = true;
+          router.replace(pendingRedirect || resolvePostLoginPath(user?.role, safeRedirectPath));
         }}
         required={true}
       />

@@ -145,3 +145,23 @@ export function safeInternalPath(raw: string | null | undefined): string | null 
   if (value === '/auth' || value.startsWith('/auth/')) return null;
   return value;
 }
+
+/**
+ * Decide where to send a user after login (or when an authenticated user
+ * opens the login page).
+ *
+ * Prefer the same-origin page they were originally sent to login from, but
+ * only when their role can actually open it. Otherwise fall back to the
+ * role-specific dashboard. Unknown roles go to the public landing page so they
+ * never bounce through a portal guard that would reject them.
+ */
+export function resolvePostLoginPath(
+  role: AppRole,
+  requestedPath?: string | null
+): string {
+  const requested = safeInternalPath(requestedPath);
+  if (requested && canAccessAppPath(role, requested)) {
+    return requested;
+  }
+  return getDashboardRoute(role);
+}

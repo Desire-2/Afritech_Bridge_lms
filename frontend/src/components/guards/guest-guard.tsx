@@ -1,16 +1,14 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
-import { useRouter, usePathname } from 'next/navigation';
-import { useAuth } from '@/contexts/AuthContext';
-import { RolePermissions } from '@/lib/permissions';
-
 /**
- * A utility component to protect guest routes (like login, register) from authenticated users
- * Simplified to always show the login form without authentication checks
- * @param children The components to render
+ * Wrapper for guest routes such as the login page.
+ *
+ * It intentionally renders its children without redirecting authenticated
+ * users: LoginForm owns the post-login/destination logic because it needs the
+ * `redirect` query parameter and the `force=true` opt-out for switching
+ * accounts. Keeping the redirect there avoids two components racing to
+ * navigate.
  */
 export function GuestGuard({ children }: { children: React.ReactNode }) {
-  // Simply render the children (login form) without any authentication checks
   return <>{children}</>;
 }
