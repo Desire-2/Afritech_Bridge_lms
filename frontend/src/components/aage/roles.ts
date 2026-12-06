@@ -1,5 +1,5 @@
 /**
- * Pure role helpers for the AAGE screens. Instructor/admin pages use the repo's
+ * Pure role helpers for the AAGE screens. Instructor pages use the repo's
  * guards for redirects; these helpers provide the second, testable check that
  * no student-facing build renders instructor controls.
  */
@@ -17,9 +17,16 @@ export function isInstructorRole(role: AageRole): boolean {
   return normalized(role) === 'instructor';
 }
 
-/** Students must never see instructor/admin AAGE pages or controls. */
+/**
+ * Only instructors may open the instructor AAGE page.
+ *
+ * Admins are redirected to the admin portal: the instructor route queries
+ * instructor-scoped data that admin accounts cannot observe, so allowing them
+ * here produced an empty page. Admin-only backend controls remain available
+ * through the API, but there is no admin-facing AAGE screen.
+ */
 export function canAccessInstructorAage(role: AageRole): boolean {
-  return isInstructorRole(role) || isAdminRole(role);
+  return isInstructorRole(role);
 }
 
 /** Only admins may omit `course_id` from analytics; instructors must scope it. */

@@ -3,17 +3,13 @@
  *
  * The LMS has three portals (`/admin`, `/instructor`, `/student`). Historically
  * every guard decided "is an admin allowed here?" for itself, which let admins
- * open the whole instructor portal simply by changing the URL. These pure
- * helpers are the single source of truth for dashboard destinations and portal
- * access, so guards, login redirects and tests cannot drift apart again.
+ * open instructor pages that return no data for them. These pure helpers are the
+ * single source of truth for dashboard destinations and portal access, so
+ * guards, login redirects and tests cannot drift apart again.
  *
- * Admin access to the instructor portal is deliberately limited to the shared
- * grading workspace (manual grading, Excel AI grading and AAGE). Every other
- * instructor screen is instructor-only. This matches the documented AAGE
- * contract while closing the "admin can visit any instructor page" hole.
+ * Portals are strictly separated: only instructors may use `/instructor/*`,
+ * only admins may use `/admin/*` and only students may use `/student/*`.
  */
-
-import { GRADING_ROUTE_PREFIXES } from './grading-navigation';
 
 export type AppRole =
   | 'admin'
@@ -38,15 +34,6 @@ const DASHBOARD_BY_ROLE: Record<string, string> = {
   student: STUDENT_DASHBOARD,
 };
 
-/**
- * Instructor-workspace routes that admins may use on purpose.
- *
- * Keep this in sync with `GRADING_ROUTE_PREFIXES`; the grading screens share
- * one navigation entry and backend endpoints already allow `instructor|admin`.
- */
-export const SHARED_INSTRUCTOR_WORKSPACE_PREFIXES: readonly string[] =
-  GRADING_ROUTE_PREFIXES;
-
 export function normalizeRole(role: AppRole): string {
   return typeof role === 'string' ? role.trim().toLowerCase() : '';
 }
@@ -64,6 +51,26 @@ export function isStudentRole(role: AppRole): boolean {
   return normalizeRole(role) === 'student';
 }
 
+/** Checks if pathname matches a single prefix (query/hash ignored). */
+export function pathMatchesPrefix(
+  pathname: string | null | undefined,
+  prefix: string
+): boolean {
+  if (!pathname || !prefix) return false;
+  const path = pathname.split('?')[0].split('#')[0];
+  return path === prefix || path.startsWith(`${prefix}/`);
+}
+
+/** Checks if pathname matches any of the given prefixes. */
+export function pathMatchesAnyPrefix(
+  pathname: string | null | undefined,
+  prefixes: readonly string[]
+): boolean {
+  return prefixes.some((prefix) => pathMatchesPrefix(pathname, prefix));
+}
+
+import { GRADING_ROUTE_PREFIXES } from './grading-navigation';
+
 /** Dashboard for a known role; unknown roles stay on the public landing page. */
 export function getDashboardRoute(role: AppRole): string {
   return DASHBOARD_BY_ROLE[normalizeRole(role)] ?? UNKNOWN_ROLE_HOME;
@@ -78,23 +85,8 @@ export function roleMatches(role: AppRole, requiredRole: AppRole): boolean {
   return false;
 }
 
-export function pathMatchesPrefix(
-  pathname: string | null | undefined,
-  prefix: string
-): boolean {
-  if (!pathname || !prefix) return false;
-  // Callers occasionally pass a full URL (pathname + query/hash); compare only
-  // the path portion so query strings cannot change authorization decisions.
-  const path = pathname.split('?')[0].split('#')[0];
-  return path === prefix || path.startsWith(`${prefix}/`);
-}
-
-export function pathMatchesAnyPrefix(
-  pathname: string | null | undefined,
-  prefixes: readonly string[]
-): boolean {
-  return prefixes.some((prefix) => pathMatchesPrefix(pathname, prefix));
-}
+/** Shared instructor-workspace routes that admins may use on purpose. */
+export const SHARED_INSTRUCTOR_WORKSPACE_PREFIXES: readonly string[] = GRADING_ROUTE_PREFIXES;
 
 /** Is this a grading/AAGE screen that admins are allowed to share? */
 export function isSharedInstructorWorkspacePath(
@@ -106,9 +98,12 @@ export function isSharedInstructorWorkspacePath(
 /**
  * Portal rule for `/instructor/*`.
  *
- * Instructors may use every instructor screen. Admins may only use the
- * explicitly shared grading workspace. Students, interns, unauthenticated
- * visitors and unknown roles are denied.
+ * Only instructors may use the instructor portal. Admins may only use the
+ * explicitly shared grading workspace (manual grading, Excel AI grading and
+ * AAGE). Every other instructor screen is instructor-only; admins are sent
+ * back to the admin dashboard because these pages query instructor-scoped data
+ * they cannot observe. Students, interns, unauthenticated visitors and unknown
+ * roles are denied.
  */
 export function canAccessInstructorPortal(
   role: AppRole,

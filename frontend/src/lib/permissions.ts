@@ -58,9 +58,9 @@ export function hasPermission(userRole: UserRole, permission: Permission): boole
  * Check if a user can open a specific route.
  *
  * Delegates to the central role-access rules so admin access to instructor
- * screens cannot be granted here while a guard denies it elsewhere. Admins can
- * open `/admin` and the shared instructor grading workspace; they cannot open
- * the rest of the instructor or student portals.
+ * screens cannot be granted here while a guard denies it elsewhere. Portals are
+ * strictly separated: admins can open `/admin`, instructors `/instructor` and
+ * students `/student`.
  */
 export function canAccessRoute(userRole: UserRole | string, route: string): boolean {
   return canAccessAppPath(userRole, route);

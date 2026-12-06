@@ -8,10 +8,10 @@ import { canAccessInstructorPortal, getDashboardRoute } from '@/lib/role-access'
 /**
  * Protects the instructor portal.
  *
- * Instructors may open every instructor screen. Admins are only allowed in the
- * shared grading workspace (manual grading, Excel AI grading and AAGE); any
- * other instructor URL redirects them back to the admin dashboard. Students and
- * unknown roles are redirected to their own portal (or login).
+ * Only instructors may open instructor screens. Admins are sent back to the
+ * admin dashboard because these pages query instructor-scoped data they cannot
+ * observe. Students and unknown roles are redirected to their own portal (or
+ * login).
  *
  * The old version checked the role once and cached the result, so a role that
  * was allowed on one route stayed allowed after client-side navigation to a

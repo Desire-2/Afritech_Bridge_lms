@@ -1,10 +1,10 @@
 /**
  * Role/portal boundary tests.
  *
- * These cover the regression where admins could open every instructor page
- * (`/instructor/courses`, `/instructor/payments`, …) because the instructor
- * guard treated `admin` as an instructor globally. Admin access is now limited
- * to the shared grading workspace.
+ * These cover the regression where admins could be routed into instructor
+ * pages (`/instructor/courses`, `/instructor/grading`, …) that only return
+ * instructor-scoped data. Portals are now strictly separated and admins are
+ * always returned to the admin portal.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -43,22 +43,6 @@ test('instructors may use the whole instructor portal', () => {
   }
 });
 
-test('admins are denied instructor-only pages and redirected to the admin portal', () => {
-  for (const path of [
-    '/instructor',
-    '/instructor/dashboard',
-    '/instructor/courses',
-    '/instructor/courses/12',
-    '/instructor/payments',
-    '/instructor/profile',
-    '/instructor/settings',
-    '/instructor/notifications',
-  ]) {
-    assert.equal(canAccessInstructorPortal('admin', path), false, path);
-    assert.equal(canAccessAppPath('admin', path), false, path);
-  }
-});
-
 test('admins may use only the shared grading workspace', () => {
   for (const path of [
     '/instructor/grading',
@@ -69,11 +53,29 @@ test('admins may use only the shared grading workspace', () => {
     '/instructor/assessment-intelligence?tab=reviews',
   ]) {
     assert.equal(canAccessInstructorPortal('admin', path), true, path);
+    assert.equal(canAccessAppPath('admin', path), true, path);
     assert.equal(isSharedInstructorWorkspacePath(path), true, path);
   }
 });
 
-test('prefix matching does not leak sibling routes', () => {
+test('admins are denied non-grading instructor pages', () => {
+  for (const path of [
+    '/instructor',
+    '/instructor/dashboard',
+    '/instructor/courses',
+    '/instructor/courses/12',
+    '/instructor/payments',
+    '/instructor/profile',
+    '/instructor/settings',
+    '/instructor/notifications',
+    '/instructor/grading-archive',
+  ]) {
+    assert.equal(canAccessInstructorPortal('admin', path), false, path);
+    assert.equal(canAccessAppPath('admin', path), false, path);
+  }
+});
+
+test('prefix-like instructor paths do not leak access to admins', () => {
   assert.equal(canAccessInstructorPortal('admin', '/instructor/grading-archive'), false);
   assert.equal(canAccessInstructorPortal('admin', '/instructor/courses/../grading'), false);
 });
@@ -129,16 +131,30 @@ test('post-login redirect keeps allowed requested pages', () => {
     resolvePostLoginPath('instructor', '/instructor/grading/assignment/3'),
     '/instructor/grading/assignment/3'
   );
+});
+
+test('post-login redirect sends admins to shared grading workspace', () => {
+  assert.equal(
+    resolvePostLoginPath('admin', '/instructor/grading?course_id=1&cohort_id=5'),
+    '/instructor/grading?course_id=1&cohort_id=5'
+  );
   assert.equal(
     resolvePostLoginPath('admin', '/instructor/assessment-intelligence?tab=reviews'),
     '/instructor/assessment-intelligence?tab=reviews'
   );
+  assert.equal(resolvePostLoginPath('admin', '/instructor/courses'), ADMIN_DASHBOARD);
 });
 
 test('post-login redirect falls back to the role dashboard', () => {
   assert.equal(resolvePostLoginPath('student', '/admin/dashboard'), STUDENT_DASHBOARD);
   assert.equal(resolvePostLoginPath('instructor', '/student/dashboard'), INSTRUCTOR_DASHBOARD);
-  assert.equal(resolvePostLoginPath('admin', '/instructor/courses'), ADMIN_DASHBOARD);
+  assert.equal(resolvePostLoginPath('student', null), STUDENT_DASHBOARD);
+  assert.equal(resolvePostLoginPath('instructor'), INSTRUCTOR_DASHBOARD);
+});
+
+test('post-login redirect falls back to the role dashboard', () => {
+  assert.equal(resolvePostLoginPath('student', '/admin/dashboard'), STUDENT_DASHBOARD);
+  assert.equal(resolvePostLoginPath('instructor', '/student/dashboard'), INSTRUCTOR_DASHBOARD);
   assert.equal(resolvePostLoginPath('student', null), STUDENT_DASHBOARD);
   assert.equal(resolvePostLoginPath('instructor'), INSTRUCTOR_DASHBOARD);
 });

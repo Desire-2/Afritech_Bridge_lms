@@ -22,16 +22,16 @@ import {
   isInstructorRole,
 } from '../src/components/aage/roles';
 
-test('role helpers allow instructors/admins but never students', () => {
+test('the instructor AAGE page is instructor-only', () => {
   assert.equal(isInstructorRole('Instructor'), true);
   assert.equal(canAccessInstructorAage('instructor'), true);
-  assert.equal(canAccessInstructorAage('admin'), true);
-  assert.equal(canAccessInstructorAage('superadmin'), true);
+  assert.equal(canAccessInstructorAage('admin'), false);
+  assert.equal(canAccessInstructorAage('superadmin'), false);
   assert.equal(canAccessInstructorAage('student'), false);
   assert.equal(canAccessInstructorAage(null), false);
 });
 
-test('all-course and admin-only helpers exclude instructors', () => {
+test('admin-only helpers remain available to admins', () => {
   assert.equal(isAdminRole('admin'), true);
   assert.equal(isAdminRole('superadmin'), true);
   assert.equal(isAdminRole('instructor'), false);
