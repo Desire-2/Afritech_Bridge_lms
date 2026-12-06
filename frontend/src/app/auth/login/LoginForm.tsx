@@ -8,6 +8,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useIsClient, ClientOnly } from '@/lib/hydration-helper';
 import { ApiErrorHandler } from '@/lib/error-handler';
 import { RolePermissions } from '@/lib/permissions';
+import { safeInternalPath, canAccessAppPath } from '@/lib/role-access';
 import { ChangePasswordModal } from '@/components/auth/ChangePasswordModal';
 
 export default function LoginForm() {
@@ -21,6 +22,8 @@ export default function LoginForm() {
   const message = searchParams.get('message');
   const forceLogin = searchParams.get('force') === 'true'; // Allow force login
   const redirectPath = searchParams.get('redirect'); // Get redirect path from URL
+  // Only accept same-origin, non-auth destinations (blocks open redirects).
+  const safeRedirectPath = safeInternalPath(redirectPath);
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -195,14 +198,12 @@ export default function LoginForm() {
       if (authData.must_change_password || authData.user.must_change_password) {
         console.log('LoginForm: Password change required, showing modal');
         
-        // Determine where to redirect after password change
-        let targetRoute = '/student/dashboard'; // Default fallback
-        
-        if (redirectPath && !redirectPath.includes('/auth/')) {
-          targetRoute = redirectPath;
-        } else {
-          targetRoute = RolePermissions.getDashboardRoute(authData.user.role);
-        }
+        const roleDashboard = RolePermissions.getDashboardRoute(authData.user.role);
+        const requestedRoute =
+          safeRedirectPath && canAccessAppPath(authData.user.role, safeRedirectPath)
+            ? safeRedirectPath
+            : null;
+        const targetRoute = requestedRoute || roleDashboard;
         
         setPendingRedirect(targetRoute);
         setShowPasswordChangeModal(true);
@@ -214,18 +215,18 @@ export default function LoginForm() {
       let targetRoute = '/student/dashboard'; // Default fallback
       
       if (authData && authData.user) {
-        // If there's a redirect parameter, use it (unless it's a login/auth page)
-        if (redirectPath && !redirectPath.includes('/auth/')) {
-          targetRoute = redirectPath;
+        // Only use a redirect parameter the user's role may actually open.
+        if (safeRedirectPath && canAccessAppPath(authData.user.role, safeRedirectPath)) {
+          targetRoute = safeRedirectPath;
           console.log(`LoginForm: Redirecting to saved path: ${targetRoute}`);
         } else {
           // Otherwise use the role-based dashboard
           targetRoute = RolePermissions.getDashboardRoute(authData.user.role);
           console.log(`LoginForm: Redirecting ${authData.user.role} to ${targetRoute}`);
         }
-      } else if (redirectPath && !redirectPath.includes('/auth/')) {
+      } else if (safeRedirectPath) {
         // If we have a redirect path but no user data, use the redirect
-        targetRoute = redirectPath;
+        targetRoute = safeRedirectPath;
         console.log(`LoginForm: Redirecting to saved path (no user data): ${targetRoute}`);
       }
       

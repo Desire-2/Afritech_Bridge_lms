@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
+import { getDashboardRoute } from '@/lib/role-access'
 
 export default function NotFound() {
   const { isAuthenticated, user, isLoading } = useAuth();
@@ -14,23 +15,21 @@ export default function NotFound() {
     console.log('404 page not found error occurred');
     
     if (!isLoading && isAuthenticated && user) {
-      // Set destination based on user role
-      switch (user.role) {
+      const dashboard = getDashboardRoute(user.role);
+      setDestination(dashboard);
+      switch (String(user.role).toLowerCase()) {
         case 'admin':
-          setDestination('/admin/dashboard');
+        case 'superadmin':
           setButtonText('Return to Admin Dashboard');
           break;
         case 'instructor':
-          setDestination('/instructor/Dashboard');
           setButtonText('Return to Instructor Dashboard');
           break;
         case 'student':
-          setDestination('/dashboard');
           setButtonText('Return to Student Dashboard');
           break;
         default:
-          setDestination('/dashboard');
-          setButtonText('Return to Dashboard');
+          setButtonText(dashboard === '/' ? 'Return to Home' : 'Return to Dashboard');
           break;
       }
     } else {

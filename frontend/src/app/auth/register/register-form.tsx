@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/form-components';
 import { useFormSubmission } from '@/hooks/use-api';
 import { AuthService } from '@/services/auth.service';
+import { getDashboardRoute } from '@/lib/role-access';
 
 const Input = ({ error, ...props }: React.InputHTMLAttributes<HTMLInputElement> & { error?: string }) => {
   const [show, setShow] = useState(false);
@@ -100,13 +101,13 @@ export default function RegisterForm() {
   const [serverError, setServerError] = useState('');
   const [step, setStep] = useState(1); // 1 for account details, 2 for personal details
   const router = useRouter();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
 
   useEffect(() => {
     if (isAuthenticated) {
-      router.push('/dashboard');
+      router.push(getDashboardRoute(user?.role));
     }
-  }, [isAuthenticated, router]);
+  }, [isAuthenticated, router, user?.role]);
 
   const validateStep1 = () => {
     const newErrors: Record<string, string> = {};

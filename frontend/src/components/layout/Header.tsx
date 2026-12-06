@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useContext, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { AuthContext } from '@/contexts/AuthContext'; // Assuming you have this
+import { useAuth } from '@/contexts/AuthContext';
+import { getDashboardRoute, normalizeRole } from '@/lib/role-access';
 import { Sun, Moon, Menu, X, UserCircle, LogOut, Settings, LayoutDashboard, BookOpen, Briefcase, Users } from 'lucide-react';
 
 // Creative element: A subtle animated underline for active links
@@ -28,7 +29,7 @@ const NavLink = ({ href, children }: { href: string; children: React.ReactNode }
 const Header = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isProfileDropdownOpen, setIsProfileDropdownOpen] = useState(false);
-  const { user, logout } = useContext(AuthContext);
+  const { user, logout } = useAuth();
   const [mounted, setMounted] = useState(false);
   // For theme toggle - assuming a theme context or simple localStorage solution
   const [darkMode, setDarkMode] = useState(false); 
@@ -65,6 +66,17 @@ const Header = () => {
 
   if (!mounted) return null; // Avoid hydration mismatch for theme toggle
 
+  const role = normalizeRole(user?.role);
+  const dashboardHref = user ? getDashboardRoute(role) : '/auth/login';
+  const profileHref =
+    role === 'instructor' ? '/instructor/profile'
+    : role === 'admin' || role === 'superadmin' ? '/admin/settings'
+    : dashboardHref;
+  const settingsHref =
+    role === 'instructor' ? '/instructor/settings'
+    : role === 'admin' || role === 'superadmin' ? '/admin/settings'
+    : dashboardHref;
+
   return (
     <header className="sticky top-0 z-50 bg-white/80 dark:bg-gray-900/80 backdrop-blur-md shadow-sm">
       <div className="container mx-auto px-4 sm:px-6 lg:px-8">
@@ -100,18 +112,18 @@ const Header = () => {
                   onClick={() => setIsProfileDropdownOpen(!isProfileDropdownOpen)}
                   className="flex items-center space-x-2 p-1 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
                 >
-                  {user.avatarUrl ? (
-                    <img src={user.avatarUrl} alt="User avatar" className="w-8 h-8 rounded-full object-cover" />
+                  {user.profile_picture_url ? (
+                    <img src={user.profile_picture_url} alt="User avatar" className="w-8 h-8 rounded-full object-cover" />
                   ) : (
                     <UserCircle size={28} className="text-gray-600 dark:text-gray-400" />
                   )}
-                  <span className="hidden sm:inline text-sm font-medium text-gray-700 dark:text-gray-300">{user.firstName}</span>
+                  <span className="hidden sm:inline text-sm font-medium text-gray-700 dark:text-gray-300">{user.first_name || user.username || user.email}</span>
                 </button>
                 {isProfileDropdownOpen && (
                   <div className="absolute right-0 mt-2 w-48 bg-white dark:bg-gray-800 rounded-md shadow-xl py-1 ring-1 ring-black ring-opacity-5 z-50">
-                    <Link href="/dashboard" legacyBehavior><a className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"> <LayoutDashboard size={16}/> Dashboard</a></Link>
-                    <Link href="/dashboard/profile" legacyBehavior><a className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"> <UserCircle size={16}/> Profile</a></Link>
-                    <Link href="/dashboard/settings" legacyBehavior><a className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"> <Settings size={16}/> Settings</a></Link>
+                    <Link href={dashboardHref} legacyBehavior><a className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"> <LayoutDashboard size={16}/> Dashboard</a></Link>
+                    <Link href={profileHref} legacyBehavior><a className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"> <UserCircle size={16}/> Profile</a></Link>
+                    <Link href={settingsHref} legacyBehavior><a className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"> <Settings size={16}/> Settings</a></Link>
                     <button 
                       onClick={() => { logout(); setIsProfileDropdownOpen(false); }}
                       className="w-full text-left flex items-center gap-2 px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-700"

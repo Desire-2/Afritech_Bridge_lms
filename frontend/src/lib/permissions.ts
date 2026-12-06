@@ -1,3 +1,8 @@
+import {
+  canAccessAppPath,
+  getDashboardRoute as getRoleDashboardRoute,
+} from './role-access';
+
 // User roles enumeration
 export enum UserRole {
   ADMIN = 'admin',
@@ -49,38 +54,21 @@ export function hasPermission(userRole: UserRole, permission: Permission): boole
   return rolePermissions[userRole]?.includes(permission) ?? false;
 }
 
-// Check if user can access a specific route
-export function canAccessRoute(userRole: UserRole, route: string): boolean {
-  if (route.startsWith('/admin')) {
-    return userRole === UserRole.ADMIN;
-  }
-  if (route.startsWith('/instructor')) {
-    return userRole === UserRole.INSTRUCTOR || userRole === UserRole.ADMIN;
-  }
-  if (route.startsWith('/student')) {
-    return userRole === UserRole.STUDENT || userRole === UserRole.ADMIN;
-  }
-  return true; // Public routes
+/**
+ * Check if a user can open a specific route.
+ *
+ * Delegates to the central role-access rules so admin access to instructor
+ * screens cannot be granted here while a guard denies it elsewhere. Admins can
+ * open `/admin` and the shared instructor grading workspace; they cannot open
+ * the rest of the instructor or student portals.
+ */
+export function canAccessRoute(userRole: UserRole | string, route: string): boolean {
+  return canAccessAppPath(userRole, route);
 }
 
 // Get dashboard route based on user role
-export function getDashboardRoute(userRole: UserRole | string): string {
-  // Normalize to lowercase string for comparison
-  const role = typeof userRole === 'string' ? userRole.toLowerCase() : userRole;
-  
-  switch (role) {
-    case UserRole.ADMIN:
-    case 'admin':
-      return '/admin/dashboard';
-    case UserRole.INSTRUCTOR:
-    case 'instructor':
-      return '/instructor/dashboard';
-    case UserRole.STUDENT:
-    case 'student':
-      return '/student/dashboard';
-    default:
-      return '/student/dashboard';
-  }
+export function getDashboardRoute(userRole: UserRole | string | null | undefined): string {
+  return getRoleDashboardRoute(userRole);
 }
 
 // RolePermissions utility class for easier access

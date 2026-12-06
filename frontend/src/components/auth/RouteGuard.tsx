@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, ReactNode } from 'react';
 import { Loader2, ShieldAlert, AlertTriangle } from 'lucide-react';
 import { RolePermissions, UserRole } from '@/lib/permissions';
+import { roleMatches } from '@/lib/role-access';
 
 interface RouteGuardProps {
   children: ReactNode;
@@ -47,7 +48,7 @@ export function RouteGuard({
 
     // Check role permissions
     if (requiredRoles.length > 0 && user) {
-      const hasPermission = requiredRoles.includes(user.role as UserRole);
+      const hasPermission = requiredRoles.some((role) => roleMatches(user.role, role));
       
       if (!hasPermission) {
         const redirectTo = fallbackRoute || RolePermissions.getDashboardRoute(user.role);
@@ -106,7 +107,7 @@ export function RouteGuard({
   }
 
   // Insufficient permissions
-  if (requiredRoles.length > 0 && user && !requiredRoles.includes(user.role as UserRole)) {
+  if (requiredRoles.length > 0 && user && !requiredRoles.some((role) => roleMatches(user.role, role))) {
     return (
       <div className="flex h-screen items-center justify-center bg-gray-50">
         <div className="text-center max-w-md mx-auto p-6">
@@ -131,7 +132,7 @@ export function RouteGuard({
               Go to {user.role === 'admin' ? 'Admin' : user.role === 'instructor' ? 'Instructor' : 'Main'} Dashboard
             </button>
             <button
-              onClick={() => router.push('/dashboard')}
+              onClick={() => router.push('/')}
               className="w-full px-6 py-3 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition-colors"
             >
               Go to Home
@@ -163,7 +164,7 @@ export function StudentRouteGuard({ children }: { children: ReactNode }) {
 export function InstructorRouteGuard({ children }: { children: ReactNode }) {
   return (
     <RouteGuard
-      requiredRoles={[UserRole.INSTRUCTOR, UserRole.ADMIN]}
+      requiredRoles={[UserRole.INSTRUCTOR]}
       customMessage="Instructor access required to view this page."
     >
       {children}

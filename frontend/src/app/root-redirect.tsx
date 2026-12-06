@@ -3,6 +3,9 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
+import { getDashboardRoute, normalizeRole } from '@/lib/role-access';
+
+const KNOWN_ROLES = new Set(['admin', 'superadmin', 'instructor', 'student']);
 
 /**
  * A component that redirects users to their appropriate dashboard based on authentication status and role
@@ -13,27 +16,17 @@ export default function RootRedirect() {
 
   useEffect(() => {
     // Only redirect after authentication check is complete
-    if (!isLoading) {
-      if (isAuthenticated && user) {
-        // Redirect based on user role
-        switch (user.role) {
-          case 'admin':
-            router.push('/admin/dashboard');
-            break;
-          case 'instructor':
-            router.push('/instructor/dashboard');
-            break;
-          case 'student':
-            router.push('/student/dashboard');
-            break;
-          default:
-            // If role is not recognized, default to student dashboard
-            router.push('/student/dashboard');
-            break;
-        }
+    if (isLoading) return;
+
+    if (isAuthenticated && user) {
+      const role = normalizeRole(user.role);
+      // Unknown roles (e.g. interns) stay on the public landing page rather
+      // than bouncing into a portal guard that would reject them forever.
+      if (KNOWN_ROLES.has(role)) {
+        router.push(getDashboardRoute(role));
       }
-      // If not authenticated, the landing page will be shown
     }
+    // If not authenticated, the landing page will be shown
   }, [isAuthenticated, isLoading, user, router]);
 
   // This component doesn't render anything as it's just for redirection

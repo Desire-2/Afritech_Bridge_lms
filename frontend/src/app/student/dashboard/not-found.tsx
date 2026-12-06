@@ -22,7 +22,7 @@ export default function DashboardNotFound() {
         </p>
         <div className="mt-8 flex gap-4">
           <Link 
-            href="/dashboard" 
+            href="/student/dashboard"
             className="px-6 py-3 text-base font-medium text-white transition-colors bg-gradient-to-r from-green-500 to-teal-600 hover:from-green-600 hover:to-teal-700 rounded-lg shadow-lg"
           >
             Return to Student Dashboard

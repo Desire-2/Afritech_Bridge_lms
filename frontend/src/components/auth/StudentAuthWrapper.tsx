@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, ComponentType } from 'react';
 import { Loader2, ShieldAlert, AlertTriangle } from 'lucide-react';
+import { getDashboardRoute } from '@/lib/role-access';
 
 interface WithStudentAuthOptions {
   redirectTo?: string;
@@ -45,14 +46,9 @@ export function withStudentAuth<P extends object>(
 
     // Check user role permission
     useEffect(() => {
-      if (mounted && !isLoading && isAuthenticated && user && !allowedRoles.includes(user.role)) {
+      if (mounted && !isLoading && isAuthenticated && user && !allowedRoles.includes(user.role ?? '')) {
         // Redirect to appropriate dashboard based on role
-        const dashboardRoute = user.role === 'admin' 
-          ? '/admin/dashboard' 
-          : user.role === 'instructor' 
-          ? '/instructor/dashboard' 
-          : '/dashboard';
-        router.push(dashboardRoute);
+        router.push(getDashboardRoute(user.role));
       }
     }, [mounted, isAuthenticated, isLoading, user, router]);
 
@@ -105,7 +101,7 @@ export function withStudentAuth<P extends object>(
     }
 
     // Wrong role
-    if (user && !allowedRoles.includes(user.role)) {
+    if (user && !allowedRoles.includes(user.role ?? '')) {
       return (
         <div className="flex h-screen items-center justify-center bg-gray-50">
           <div className="text-center max-w-md mx-auto p-6">
@@ -120,19 +116,14 @@ export function withStudentAuth<P extends object>(
             <div className="space-y-3">
               <button
                 onClick={() => {
-                  const dashboardRoute = user.role === 'admin' 
-                    ? '/admin/dashboard' 
-                    : user.role === 'instructor' 
-                    ? '/instructor/dashboard' 
-                    : '/dashboard';
-                  router.push(dashboardRoute);
+                  router.push(getDashboardRoute(user.role));
                 }}
                 className="w-full px-6 py-3 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors"
               >
                 Go to {user.role === 'admin' ? 'Admin' : user.role === 'instructor' ? 'Instructor' : 'Main'} Dashboard
               </button>
               <button
-                onClick={() => router.push('/dashboard')}
+                onClick={() => router.push('/')}
                 className="w-full px-6 py-3 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition-colors"
               >
                 Go to Home
@@ -180,12 +171,7 @@ export function useRequireStudentAuth() {
       if (!auth.isAuthenticated) {
         router.push('/auth/login?redirect=' + encodeURIComponent(window.location.pathname));
       } else if (!auth.isStudent) {
-        const dashboardRoute = auth.user?.role === 'admin' 
-          ? '/admin/dashboard' 
-          : auth.user?.role === 'instructor' 
-          ? '/instructor/dashboard' 
-          : '/dashboard';
-        router.push(dashboardRoute);
+        router.push(auth.user?.role ? getDashboardRoute(auth.user.role) : '/auth/login');
       }
     }
   }, [auth, router]);

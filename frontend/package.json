@@ -18,6 +18,7 @@
     "test:video": "npx --yes tsx --test \"src/app/(learn)/learn/[id]/utils/__tests__/videoCoverage.test.ts\"",
     "test:rules": "npx --yes tsx --test \"src/app/(learn)/learn/[id]/utils/__tests__/learningRules.test.ts\"",
     "test:content": "npx --yes tsx --test \"src/lib/__tests__/lesson-content.test.ts\"",
+    "test:roles": "npx --yes tsx --test \"tests/role-access.test.ts\"",
     "test:markdown": "npx --yes tsx --test \"tests/markdown-sanitization.test.ts\" \"tests/markdown-math.test.ts\""
   },
   "dependencies": {

@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
+import { getDashboardRoute } from '@/lib/role-access';
 
 interface UnauthorizedAccessProps {
   requiredRole: 'admin' | 'instructor' | 'student';
@@ -13,25 +14,22 @@ export function UnauthorizedAccess({ requiredRole, pageName = 'page' }: Unauthor
 
   const getRoleName = (role: string) => {
     switch (role) {
-      case 'admin': return 'Administrator';
+      case 'admin':
+      case 'superadmin':
+        return 'Administrator';
       case 'instructor': return 'Instructor';
       case 'student': return 'Student';
       default: return 'User';
     }
   };
 
-  const getRoleDashboard = (role: string) => {
-    switch (role) {
-      case 'admin': return '/admin/dashboard';
-      case 'instructor': return '/instructor/dashboard';
-      case 'student': return '/dashboard';
-      default: return '/dashboard';
-    }
-  };
+  const dashboardRoute = getDashboardRoute(user?.role);
 
   const getRoleColor = (role: string) => {
     switch (role) {
-      case 'admin': return 'from-purple-500 to-purple-600';
+      case 'admin':
+      case 'superadmin':
+        return 'from-purple-500 to-purple-600';
       case 'instructor': return 'from-sky-500 to-blue-600';
       case 'student': return 'from-green-500 to-green-600';
       default: return 'from-gray-500 to-gray-600';
@@ -67,10 +65,10 @@ export function UnauthorizedAccess({ requiredRole, pageName = 'page' }: Unauthor
         {/* Action Buttons */}
         <div className="space-y-3">
           <Link 
-            href={getRoleDashboard(user?.role || 'student')}
+            href={dashboardRoute}
             className={`inline-flex items-center justify-center w-full px-6 py-3 text-white font-medium rounded-lg shadow-lg transition-all duration-200 bg-gradient-to-r ${getRoleColor(user?.role || 'student')} hover:shadow-xl transform hover:-translate-y-0.5`}
           >
-            Return to My Dashboard
+            {dashboardRoute === '/' ? 'Return to Home' : 'Return to My Dashboard'}
           </Link>
           
           <Link 

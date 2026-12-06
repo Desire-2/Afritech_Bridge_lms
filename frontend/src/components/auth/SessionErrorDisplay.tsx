@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { getDashboardRoute } from '@/lib/role-access';
 import { 
   ShieldAlert, 
   AlertTriangle, 
@@ -71,7 +72,7 @@ export function SessionErrorDisplay({
           actions: [
             {
               label: 'Go to Dashboard',
-              action: () => router.push('/dashboard'),
+              action: () => router.push(getDashboardRoute(error.userRole)),
               primary: true
             },
             {

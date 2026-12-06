@@ -3,17 +3,24 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
+import {
+  getDashboardRoute,
+  roleMatches,
+} from '@/lib/role-access';
 import { UnauthorizedAccess } from './UnauthorizedAccess';
+
+type GuardRole = 'admin' | 'instructor' | 'student';
 
 interface RoleGuardProps {
   children: React.ReactNode;
-  requiredRole: 'admin' | 'instructor' | 'student';
+  requiredRole: GuardRole;
   redirectOnFail?: boolean; // If true, redirects immediately. If false, shows unauthorized page
   pageName?: string;
 }
 
 /**
- * Enhanced role-based guard component that can either redirect or show unauthorized page
+ * Enhanced role-based guard component that can either redirect or show unauthorized page.
+ * Uses the same central role rules as the portal-specific guards.
  */
 export function RoleGuard({ 
   children, 
@@ -25,37 +32,26 @@ export function RoleGuard({
   const router = useRouter();
   const [showUnauthorized, setShowUnauthorized] = useState(false);
 
-  const getRoleDashboard = (role: string) => {
-    switch (role) {
-      case 'admin': return '/admin/dashboard';
-      case 'instructor': return '/instructor/dashboard';
-      case 'student': return '/dashboard';
-      default: return '/dashboard';
-    }
-  };
+  const hasRequiredRole = roleMatches(user?.role, requiredRole);
 
   useEffect(() => {
-    // Wait for authentication to complete
-    if (!isLoading) {
-      // If not authenticated, redirect to login
-      if (!isAuthenticated) {
-        router.push('/auth/login');
-        return;
-      }
+    if (isLoading) return;
 
-      // If authenticated but doesn't have the required role
-      if (user?.role !== requiredRole) {
-        if (redirectOnFail) {
-          // Redirect to the appropriate dashboard based on role
-          const targetDashboard = getRoleDashboard(user?.role || 'student');
-          router.push(targetDashboard);
-        } else {
-          // Show unauthorized access page
-          setShowUnauthorized(true);
-        }
+    // If not authenticated, redirect to login
+    if (!isAuthenticated) {
+      router.replace('/auth/login');
+      return;
+    }
+
+    // If authenticated but doesn't have the required role
+    if (!hasRequiredRole) {
+      if (redirectOnFail) {
+        router.replace(getDashboardRoute(user?.role));
+      } else {
+        setShowUnauthorized(true);
       }
     }
-  }, [isAuthenticated, isLoading, router, user, requiredRole, redirectOnFail]);
+  }, [hasRequiredRole, isAuthenticated, isLoading, redirectOnFail, router, user?.role]);
 
   // Show loading while checking authentication
   if (isLoading) {
@@ -82,12 +78,12 @@ export function RoleGuard({
   }
 
   // If user doesn't have required role and we're not redirecting, show unauthorized page
-  if (user?.role !== requiredRole && showUnauthorized) {
+  if (!hasRequiredRole && showUnauthorized) {
     return <UnauthorizedAccess requiredRole={requiredRole} pageName={pageName} />;
   }
 
   // If user doesn't have required role and we're redirecting, show loading
-  if (user?.role !== requiredRole && redirectOnFail) {
+  if (!hasRequiredRole && redirectOnFail) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-slate-900 text-white">
         <div className="text-center">
