@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE_URL as API_URL } from '@/lib/api-base';
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation'; // To get current lesson if needed
@@ -21,7 +22,6 @@ interface CourseStructure {
   modules: Module[];
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
 
 interface CourseNavigationSidebarProps {
   courseId: string;

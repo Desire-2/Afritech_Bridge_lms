@@ -1,3 +1,4 @@
+import { API_BASE_URL as apiBaseUrl } from '@/lib/api-base';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { StudentApiService } from '@/services/studentApi';
 import { InteractionEvent } from '../types';
@@ -748,7 +749,6 @@ export const useProgressTracking = ({
         const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
         if (!token) return;
 
-        const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
         const url = `${apiBaseUrl}/student/lessons/${currentLesson.id}/progress`;
         const payload = JSON.stringify({
           reading_progress: reading,

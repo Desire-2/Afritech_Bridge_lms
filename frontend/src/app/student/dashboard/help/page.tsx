@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE_URL as API_URL } from '@/lib/api-base';
 
 import React, { useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -33,7 +34,6 @@ export default function HelpSupportPage() {
     priority: 'medium'
   });
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;

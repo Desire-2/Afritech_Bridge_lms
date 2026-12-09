@@ -1,4 +1,5 @@
 "use client";
+import { API_BASE_URL } from '@/lib/api-base';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -47,7 +48,6 @@ import TranscriptPanel from '@/components/student/TranscriptPanel';
 import Link from 'next/link';
 import Image from 'next/image';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
 
 /** Safe course title for filenames/cards — orphaned courses must not crash. */
 const safeCourseTitle = (certificate: Partial<Certificate> | null | undefined): string =>
@@ -456,7 +456,7 @@ const CertificateViewer: React.FC<CertificateViewerProps> = ({ certificate, isOp
       const token = localStorage.getItem('token');
       
       const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/student/certificate/download-image/${certificate.id}`,
+        `${API_BASE_URL}/student/certificate/download-image/${certificate.id}`,
         {
           headers: {
             'Authorization': `Bearer ${token}`,

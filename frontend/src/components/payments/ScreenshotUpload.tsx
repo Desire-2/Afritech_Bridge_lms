@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE_URL } from '@/lib/api-base';
 
 import React, { useState, useRef } from 'react';
 import { Upload, Image as ImageIcon, FileText, CheckCircle2, X } from 'lucide-react';
@@ -25,7 +26,7 @@ export default function ScreenshotUpload({
   applicantEmail,
   autoUpload = false,
 }: ScreenshotUploadProps) {
-  const API = apiUrl || process.env.NEXT_PUBLIC_API_URL || '';
+  const API = apiUrl || API_BASE_URL || '';
   const fileInputRef = useRef<HTMLInputElement>(null);
   
   const [selectedFile, setSelectedFile] = useState<File | null>(null);

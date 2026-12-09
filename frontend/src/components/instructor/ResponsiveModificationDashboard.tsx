@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '@/lib/api-base';
 import React, { useState, useEffect } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -72,9 +73,9 @@ const ResponsiveModificationDashboard: React.FC = () => {
 
       // Load stats, requests, and trends in parallel
       const [statsResponse, requestsResponse, trendsResponse] = await Promise.all([
-        fetch(`${process.env.NEXT_PUBLIC_API_URL}/modification/instructor/modification-stats`, { headers }),
-        fetch(`${process.env.NEXT_PUBLIC_API_URL}/modification/instructor/modification-requests`, { headers }),
-        fetch(`${process.env.NEXT_PUBLIC_API_URL}/modification/analytics/trends?period=weekly&weeks_back=4`, { headers })
+        fetch(`${API_BASE_URL}/modification/instructor/modification-stats`, { headers }),
+        fetch(`${API_BASE_URL}/modification/instructor/modification-requests`, { headers }),
+        fetch(`${API_BASE_URL}/modification/analytics/trends?period=weekly&weeks_back=4`, { headers })
       ]);
 
       if (statsResponse.ok) {
@@ -109,7 +110,7 @@ const ResponsiveModificationDashboard: React.FC = () => {
       setReminderResult(null);
       
       const token = localStorage.getItem('token');
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/modification/instructor/send-reminders`, {
+      const response = await fetch(`${API_BASE_URL}/modification/instructor/send-reminders`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`,

@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE_URL } from '@/lib/api-base';
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -208,7 +209,7 @@ export default function PaymentModal({
     setError(null);
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/enrollments/${enrollmentId}/initiate-payment`, {
+      const response = await fetch(`${API_BASE_URL}/enrollments/${enrollmentId}/initiate-payment`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -306,7 +307,7 @@ export default function PaymentModal({
       const fd = new FormData();
       fd.append('file', fileToUpload);
 
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/enrollments/${enrollmentId}/upload-payment-slip`, {
+      const response = await fetch(`${API_BASE_URL}/enrollments/${enrollmentId}/upload-payment-slip`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${localStorage.getItem('token')}`,

@@ -1,11 +1,11 @@
 'use client';
+import { API_BASE_URL as API_URL } from '@/lib/api-base';
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
 
 export default function ForgotPasswordForm() {
   const [email, setEmail] = useState('');

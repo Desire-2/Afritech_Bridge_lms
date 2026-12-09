@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE_URL } from '@/lib/api-base';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import applicationService from '@/services/api/application.service';
@@ -321,7 +322,7 @@ export default function AdminApplicationsManager() {
     try {
       const token = localStorage.getItem('token') || sessionStorage.getItem('token') || '';
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/applications/${applicationId}/confirm-bank-transfer`,
+        `${API_BASE_URL}/applications/${applicationId}/confirm-bank-transfer`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },

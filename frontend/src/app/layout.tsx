@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '@/lib/api-base';
 import type { Metadata } from 'next'
 import { Geist, Geist_Mono } from 'next/font/google'
 import './globals.css'
@@ -15,7 +16,7 @@ const geistMono = Geist_Mono({
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://study.afritechbridge.online').replace(/\/$/, '')
 
-const API_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1').replace(/\/$/, '')
+const API_URL = (API_BASE_URL || 'http://localhost:5001/api/v1').replace(/\/$/, '')
 
 /**
  * Server-side maintenance probe for the root layout.

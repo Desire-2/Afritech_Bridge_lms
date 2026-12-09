@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE_URL as API_URL } from '@/lib/api-base';
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
@@ -127,7 +128,6 @@ const StudentProfilePage: React.FC = () => {
     getQuickStats 
   } = useAchievementSystem();
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
   
   console.log('API_URL:', API_URL); // Debug logging
 

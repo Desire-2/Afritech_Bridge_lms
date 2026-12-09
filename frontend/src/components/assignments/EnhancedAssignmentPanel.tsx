@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '@/lib/api-base';
 import React, { useState, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -294,7 +295,6 @@ export const EnhancedAssignmentPanel: React.FC<AssignmentPanelProps> = ({
         uploadedAt: file.uploadedAt
       }));
       
-      const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
       const endpoint = isResubmitMode 
         ? `${API_BASE_URL}/uploads/assignments/${assignment.id}/resubmit-with-files`
         : `${API_BASE_URL}/uploads/assignments/${assignment.id}/submit-with-files`;

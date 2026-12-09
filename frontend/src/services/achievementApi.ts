@@ -1,10 +1,10 @@
+import { API_BASE_URL } from '@/lib/api-base';
 // Achievement API Service - Frontend API calls for gamification features
 // Handles achievements, streaks, leaderboards, quests, and points
 
 import axios from 'axios';
 
 // Fix API URL to match backend port
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
 
 export interface Achievement {
   id: number;

@@ -1,10 +1,10 @@
+import { API_BASE_URL } from '@/lib/api-base';
 // Enhanced Achievement API Service with better error handling and type safety
 // Replaces achievementApi.ts with improved functionality
 
 import axios from 'axios';
 import { ApiErrorHandler } from './ApiErrorHandler';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
 
 // Comprehensive type definitions
 export interface Achievement {

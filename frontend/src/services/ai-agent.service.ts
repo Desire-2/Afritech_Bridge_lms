@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '@/lib/api-base';
 /**
  * AI Agent Service for Afritec Bridge LMS Frontend
  * Integrates with Gemini API and backend AI agent endpoints
@@ -8,7 +9,7 @@ import axios from 'axios';
 
 // Create a special client for AI requests with longer timeout
 const aiApiClient = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1',
+  baseURL: API_BASE_URL || 'http://localhost:5001/api/v1',
   timeout: 120000, // 120 seconds (2 minutes) for AI generation
   withCredentials: true,
   headers: {

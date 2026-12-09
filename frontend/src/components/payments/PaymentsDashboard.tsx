@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE_URL as API_BASE } from '@/lib/api-base';
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -173,7 +174,6 @@ const STATUS_BG: Record<string, string> = {
 
 const ACTIONABLE_STATUSES = new Set(['pending', 'pending_bank_transfer', 'initiated', 'pending_verification', 'submitted', 'submitted_with_proof']);
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 

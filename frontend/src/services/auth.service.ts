@@ -17,9 +17,9 @@ export class AuthService {
 
   static async login(credentials: LoginRequest): Promise<AuthResponse> {
     try {
-      // Retry once on a dropped connection or a sleeping backend. Login is
-      // safe to repeat and this is what lets users on slow/unstable links get
-      // in instead of staring at "Unable to connect".
+      // Retry on dropped connections, sleeping backends, and intermittent DNS
+      // failures. Login is safe to repeat and this gives flaky mobile networks
+      // a few chances before surfacing an error.
       return await withTransientRetry(
         async () => {
           const response = await apiClient.post(`${this.BASE_PATH}/login`, credentials, {
@@ -27,7 +27,7 @@ export class AuthService {
           });
           return response.data;
         },
-        { attempts: 2 }
+        { attempts: 3, delayMs: 1500 }
       );
     } catch (error) {
       throw ApiErrorHandler.handleError(error);
@@ -96,12 +96,17 @@ export class AuthService {
 
   static async getCurrentUser(): Promise<User> {
     try {
-      // Also retried once: session restore happens on page load, when a phone
-      // is most likely to be transitioning between networks.
-      return await withTransientRetry(async () => {
-        const response = await apiClient.get('/users/me');
-        return response.data;
-      });
+      // Retried: session restore happens on page load, when a phone is most
+      // likely to be transitioning between networks.
+      return await withTransientRetry(
+        async () => {
+          const response = await apiClient.get('/users/me', {
+            timeout: AUTH_REQUEST_TIMEOUT_MS,
+          });
+          return response.data;
+        },
+        { attempts: 3, delayMs: 1500 }
+      );
     } catch (error) {
       throw ApiErrorHandler.handleError(error);
     }

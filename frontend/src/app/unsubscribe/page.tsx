@@ -1,9 +1,9 @@
 'use client';
+import { API_BASE_URL as API_URL } from '@/lib/api-base';
 
 import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1';
 
 interface Preferences {
   email: string;

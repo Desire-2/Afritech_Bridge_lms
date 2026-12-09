@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE_URL } from '@/lib/api-base';
 
 import React, { useState, useEffect } from 'react';
 import { AdminService } from '@/services/admin.service';
@@ -504,7 +505,7 @@ const EnhancedSettingsPanel: React.FC = () => {
       }
 
       const token = localStorage.getItem('token');
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1'}/maintenance/notify-users`, {
+      const response = await fetch(`${API_BASE_URL || 'http://localhost:5000/api/v1'}/maintenance/notify-users`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

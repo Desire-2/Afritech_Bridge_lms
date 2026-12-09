@@ -1,4 +1,5 @@
 "use client";
+import { API_BASE_URL as apiBase } from '@/lib/api-base';
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Course, Assignment, Project, Quiz, EnhancedModule, Question, Answer, QuizQuestionPayload } from '@/types/api';
@@ -87,7 +88,6 @@ const AssessmentManagement: React.FC<AssessmentManagementProps> = ({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   
   // API base URL for direct fetch calls (Next.js proxy won't forward /api/v1 to Flask)
-  const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
 
   // Team Manager Modal state
   const [teamManagerProject, setTeamManagerProject] = useState<any | null>(null);

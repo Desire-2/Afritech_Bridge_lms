@@ -276,8 +276,11 @@ export default function LoginForm() {
           errorMessage =
             'The server took too long to respond. Your connection may be slow, please try again.';
         } else {
+          // Browser network errors include DNS failures (ERR_NAME_NOT_RESOLVED),
+          // blocked domains, captive portals and unstable mobile data. We cannot
+          // distinguish them portably from JS, so give actionable next steps.
           errorMessage =
-            'Unable to connect to the server. Please check your internet connection and try again.';
+            'Unable to reach the server on this network. This can happen with weak signal, captive Wi-Fi, VPN/DNS filtering, or a network that blocks this service. Try another network or mobile data, then press Sign In again.';
         }
       } else if (err?.error_type === 'account_deactivated' || err?.details?.account_deactivated) {
         // Account was deactivated (e.g. auto-deleted for prolonged inactivity)

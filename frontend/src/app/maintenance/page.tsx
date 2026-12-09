@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE_URL as apiUrl } from '@/lib/api-base';
 
 import { useEffect, useState } from 'react';
 import { Clock, Settings, Server, AlertTriangle } from 'lucide-react';
@@ -45,7 +46,6 @@ export default function MaintenancePage() {
 
   const fetchMaintenanceInfo = async () => {
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1';
       const response = await fetch(`${apiUrl}/maintenance/info`);
       
       if (response.ok) {

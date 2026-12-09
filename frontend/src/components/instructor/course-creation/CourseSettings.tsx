@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE_URL as API_URL } from '@/lib/api-base';
 
 import React, { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -80,7 +81,6 @@ interface CourseSettingsProps {
   onCourseUpdate?: (course: Course) => void;
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1';
 
 const CourseSettings: React.FC<CourseSettingsProps> = ({ course, onCourseUpdate }) => {
   const { token } = useAuth();

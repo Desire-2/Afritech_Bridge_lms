@@ -1,6 +1,7 @@
 // Student Modification Requests and Resubmission Interface
 
 "use client";
+import { API_BASE_URL } from '@/lib/api-base';
 
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -259,7 +260,7 @@ const ResubmissionModal: React.FC<ResubmissionModalProps> = ({
       const endpoint = buildResubmissionEndpoint(
         request.type,
         request.id,
-        process.env.NEXT_PUBLIC_API_URL,
+        API_BASE_URL,
       );
       const payload = buildResubmissionPayload(request.type, {
         text: submissionText,
@@ -591,7 +592,7 @@ export const StudentModificationRequests: React.FC = () => {
   const fetchModificationRequests = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/modification/student/modification-requests`, {
+      const response = await fetch(`${API_BASE_URL}/modification/student/modification-requests`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }

@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE_URL } from '@/lib/api-base';
 
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
@@ -66,7 +67,7 @@ export default function FlutterwaveCheckoutModal({
   applicationWindowId,
   paymentMode,
 }: FlutterwaveCheckoutModalProps) {
-  const API = apiUrl || process.env.NEXT_PUBLIC_API_URL || '';
+  const API = apiUrl || API_BASE_URL || '';
 
   /* ── Sub-method selection ── */
   const [subMethod, setSubMethod] = useState<SubMethod>('card');

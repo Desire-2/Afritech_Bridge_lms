@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '@/lib/api-base';
 import axios, { type AxiosRequestConfig } from 'axios';
 
 import { axiosInstance } from './api/base.service';
@@ -28,7 +29,6 @@ export const TALENT_BASE = '/student/talent-passport';
 export const PUBLIC_BASE = '/talent/public';
 export const ADMIN_BASE = '/admin/talent';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
 
 /**
  * Public endpoints must not carry a JWT. The shared apiClient adds one from

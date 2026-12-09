@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '@/lib/api-base';
 /**
  * Base API Service
  * Provides common HTTP methods and error handling for all API services
@@ -5,7 +6,6 @@
 
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
 
 // Create and export a standalone axios instance for direct use
 export const axiosInstance = axios.create({

@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE_URL } from '@/lib/api-base';
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -798,7 +799,7 @@ export default function CourseApplicationForm({
     if (!cleaned || cleaned.length < 8) return;
     setMomoValidation({ loading: true, valid: null, name: null, error: null });
     try {
-      const resp = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/applications/validate-momo-account`, {
+      const resp = await fetch(`${API_BASE_URL}/applications/validate-momo-account`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone_number: cleaned }),
@@ -834,7 +835,7 @@ export default function CourseApplicationForm({
         }
         momoPollingCountRef.current += 1;
         try {
-          const resp = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/applications/verify-payment`, {
+          const resp = await fetch(`${API_BASE_URL}/applications/verify-payment`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ payment_method: 'mobile_money', reference: paymentReference }),
@@ -958,7 +959,7 @@ export default function CourseApplicationForm({
         return;
       }
 
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/applications/initiate-payment`, {
+      const response = await fetch(`${API_BASE_URL}/applications/initiate-payment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(basePayload),
@@ -1054,7 +1055,7 @@ export default function CourseApplicationForm({
     setError(null);
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/applications/verify-payment`, {
+      const response = await fetch(`${API_BASE_URL}/applications/verify-payment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1106,7 +1107,7 @@ export default function CourseApplicationForm({
 
       const emailParam = formData.email ? `?email=${encodeURIComponent(formData.email)}` : '';
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/applications/${appId}/upload-payment-slip${emailParam}`,
+        `${API_BASE_URL}/applications/${appId}/upload-payment-slip${emailParam}`,
         { method: 'POST', body: fd }
       );
 
@@ -3208,7 +3209,7 @@ export default function CourseApplicationForm({
                           onError={(error) => {
                             console.error('Screenshot upload error:', error);
                           }}
-                          apiUrl={process.env.NEXT_PUBLIC_API_URL}
+                          apiUrl={API_BASE_URL}
                           paymentMethod="momo_pay_code"
                           applicantEmail={formData.email}
                           autoUpload={true}

@@ -1,3 +1,4 @@
+import { API_BASE_URL as backendUrl } from '@/lib/api-base';
 // Next.js API Route for File Upload
 // This provides a server-side proxy for file uploads with proper error handling
 
@@ -55,7 +56,6 @@ export async function POST(request: NextRequest) {
       try {
         console.log('Forwarding to backend for Google Drive upload...');
         
-        const backendUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
         console.log(`Backend URL: ${backendUrl}`);
         
         // Get authorization header from request

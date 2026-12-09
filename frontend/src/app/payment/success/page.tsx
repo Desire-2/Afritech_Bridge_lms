@@ -1,11 +1,11 @@
 'use client';
+import { API_BASE_URL as API_BASE } from '@/lib/api-base';
 
 import React, { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import PaymentSlip, { PaymentSlipData } from '@/components/payments/PaymentSlip';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
 
 type VerifyStatus = 'verifying' | 'success' | 'failed';
 

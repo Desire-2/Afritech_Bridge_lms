@@ -1,4 +1,5 @@
 "use client";
+import { API_BASE_URL as apiUrl } from '@/lib/api-base';
 
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
@@ -54,7 +55,6 @@ export default function VerifyCertificatePage() {
 
       try {
         setLoading(true);
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
         const response = await axios.get(
           `${apiUrl}/student/certificate/verify/${certificateNumber}`,
           { timeout: 10000 }

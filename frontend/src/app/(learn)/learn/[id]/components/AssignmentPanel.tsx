@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '@/lib/api-base';
 import React, { useState, useEffect, useRef, useId } from 'react';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -414,7 +415,6 @@ export const AssignmentPanel: React.FC<AssignmentPanelProps> = ({
       }));
       
       // Get the correct API base URL
-      const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
       
       // Choose endpoint based on submission mode
       const endpoint = isResubmitMode 

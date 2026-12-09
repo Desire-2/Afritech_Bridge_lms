@@ -24,7 +24,7 @@ export class ApiErrorHandler {
         return {
           message: timedOut
             ? 'The server took too long to respond. Your connection may be slow - please try again.'
-            : 'Unable to reach the server. Please check your internet connection and try again.',
+            : 'Unable to reach the server on this network. This can happen with weak signal, captive Wi-Fi, VPN/DNS filtering, or a network that blocks this service. Try another network, then try again.',
           status: 0,
           error_type: 'network_error',
           code: timedOut ? 'TIMEOUT' : 'NETWORK_ERROR',

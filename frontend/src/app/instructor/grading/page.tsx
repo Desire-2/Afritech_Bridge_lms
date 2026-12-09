@@ -1,4 +1,5 @@
 "use client";
+import { API_BASE_URL } from '@/lib/api-base';
 
 import React, { useEffect, useState, Suspense } from 'react';
 import Link from 'next/link';
@@ -22,7 +23,6 @@ import GradingSubNavigation from '@/components/instructor/GradingSubNavigation';
 import { GRADING_PAGE_SIZE, paginateItems } from '@/lib/grading-navigation';
 
 // API Base URL
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
 
 type GradingItem = {
   id: number;

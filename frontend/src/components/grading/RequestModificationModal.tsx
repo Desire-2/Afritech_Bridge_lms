@@ -1,6 +1,7 @@
 // Request Modification Modal Component for Instructor Grading Interface
 
 "use client";
+import { API_BASE_URL } from '@/lib/api-base';
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { 
@@ -138,7 +139,7 @@ export const RequestModificationModal: React.FC<RequestModificationModalProps> =
       const endpoint = buildModificationRequestEndpoint(
         submission.submission_type,
         targetId,
-        process.env.NEXT_PUBLIC_API_URL,
+        API_BASE_URL,
       );
       const response = await fetch(endpoint, {
         method: 'POST',

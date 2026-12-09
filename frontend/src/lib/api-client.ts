@@ -1,10 +1,7 @@
 import axios from 'axios';
+import { API_BASE_URL } from '@/lib/api-base';
 
-// Normalize the base URL so a trailing slash in the environment variable does
-// not create double-slash paths (`//auth/login`) that some proxies reject.
-export const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1'
-).replace(/\/+$/, '');
+export { API_BASE_URL };
 
 // Login and session restore are the first requests a user makes and often hit
 // a sleeping backend (Render free instances can take ~60s to wake). Give them

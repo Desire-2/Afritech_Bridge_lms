@@ -1,3 +1,4 @@
+import { API_BASE_URL as apiUrl } from '@/lib/api-base';
 // File Upload Service with Vercel Blob Storage and Backend Fallback
 import { put, list, del, head } from '@vercel/blob';
 import { resolveAllowedExtensions } from '../lib/file-upload-rules';
@@ -334,7 +335,6 @@ export class FileUploadService {
     try {
       // If we have a fileId, it's a Google Drive file
       if (fileId) {
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
         const response = await fetch(`${apiUrl}/uploads/google-drive/files/${fileId}`, {
           method: 'DELETE',
           headers: {
@@ -537,7 +537,6 @@ export class FileUploadService {
     if (options.projectId) formData.append('projectId', options.projectId.toString());
     if (options.studentId) formData.append('studentId', options.studentId.toString());
 
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
     
     try {
       const response = await fetch(`${apiUrl}/uploads/file`, {
@@ -849,7 +848,6 @@ export class FileUploadService {
     storageProvider?: string;
   }> {
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
       const response = await fetch(`${apiUrl}/uploads/google-drive/test`, {
         method: 'GET',
         headers: {
