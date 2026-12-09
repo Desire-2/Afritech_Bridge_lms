@@ -5,6 +5,7 @@ here so catalogue holders can see what the shop floor keeps scanning before
 it is registered.
 """
 from flask import Blueprint, jsonify, request
+from sqlalchemy import func
 
 from ...extensions import db
 from ...models import (
@@ -179,6 +180,11 @@ def _label_payload(product, variant, target, copies):
         'attribute_text': ' · '.join(
             f'{key}: {value}' for key, value in (attributes or {}).items()),
         'copies': copies,
+        # The variation's own creation time: a newly added colour of an old
+        # product is "newly added" too, and the pickers use this to badge and
+        # sort recent rows.
+        'created_at': (target.created_at.isoformat()
+                       if target.created_at else None),
     }
 
 
@@ -189,11 +195,12 @@ def barcode_labels():
 
     The browser never invents a barcode: it sends product/variant ids, mode
     and copy counts, and the backend returns the canonical identifier for
-    each sellable variation. ``mode=unit`` prints one label per unit currently
-    on hand, ``mode=variation`` one per variation, ``mode=custom`` the copies
-    the operator asked for. Missing codes are only generated when the caller
-    also holds ``shop.products.edit`` and opted in with
-    ``generate_missing`` — a sales user cannot mint codes by printing.
+    each sellable variation. ``mode=unit`` defaults to one label per unit
+    currently on hand, ``mode=variation`` to one per variation and
+    ``mode=custom`` to one. A per-entry ``copies`` value always wins, so the
+    label screen can mix quantities in a single sheet. Missing codes are only
+    generated when the caller also holds ``shop.products.edit`` and opted in
+    with ``generate_missing`` — a sales user cannot mint codes by printing.
     """
     data = parse_json()
     entries = data.get('items') or []
@@ -243,6 +250,10 @@ def barcode_labels():
                                 'sku': target.sku})
                 continue
 
+            # The mode sets the default quantity for a row. A per-row count
+            # from the label screen overrides it for that variation only, so
+            # an operator can print 6 of one variation and 2 of another in
+            # the same sheet without splitting the print run.
             if mode == 'unit':
                 from ...models import ShopInventoryBalance
                 q = ShopInventoryBalance.query.filter_by(
@@ -251,11 +262,12 @@ def barcode_labels():
                 if branch is not None:
                     q = q.filter_by(branch_id=branch.id)
                 copies = sum(int(b.quantity or 0) for b in q.all())
-            elif mode == 'variation':
-                copies = 1
             else:
+                copies = 1
+            requested_copies = entry.get('copies')
+            if requested_copies not in (None, ''):
                 try:
-                    copies = int(entry.get('copies') or 1)
+                    copies = int(requested_copies)
                 except (TypeError, ValueError):
                     raise ShopBarcodeError('Copies must be a number', 400,
                                            'invalid_copies')
@@ -293,32 +305,60 @@ def barcode_label_options():
 
     One row per variation (or per simple product), so the label screen can
     offer "one label per variation" and "one label per unit" without loading
-    every product detail page one by one.
+    every product detail page one by one. ``order=created`` puts the most
+    recently added sellable variation first; the default is name order.
     """
     from ...models import ShopInventoryBalance
     branch_id = request.args.get('branch_id', type=int)
-    # The receiving screen asks for newest-first, so a product that was just
-    # created from inside the intake form is visible without hunting through
-    # the alphabetical list (which is capped at 300 rows).
+    order = (request.args.get('order') or 'name').strip().lower()
     q = ShopProduct.query.filter(ShopProduct.status == 'active')
-    if request.args.get('order') == 'created':
-        q = q.order_by(ShopProduct.created_at.desc(), ShopProduct.id.desc())
-    else:
-        q = q.order_by(ShopProduct.name)
     term = (request.args.get('q') or '').strip()
     if term:
         like = f'%{term}%'
+        # Search the parent columns directly and match variations through a
+        # subquery instead of join + DISTINCT. DISTINCT forces any ORDER BY
+        # expression into the select list, which breaks the recency sort
+        # below on PostgreSQL; the subquery keeps one row per product and
+        # lets newest-first also see a newly added variation of an old row.
+        matching_variants = db.select(ShopProductVariant.product_id).where(
+            db.or_(
+                ShopProductVariant.name.ilike(like),
+                ShopProductVariant.sku.ilike(like),
+                ShopProductVariant.barcode.ilike(like),
+            ))
         q = q.filter(db.or_(
             ShopProduct.name.ilike(like), ShopProduct.sku.ilike(like),
             ShopProduct.barcode.ilike(like),
-            ShopProductVariant.name.ilike(like),
-            ShopProductVariant.sku.ilike(like),
-            ShopProductVariant.barcode.ilike(like),
-        )).outerjoin(ShopProductVariant,
-                     ShopProductVariant.product_id == ShopProduct.id).distinct()
+            ShopProduct.id.in_(matching_variants),
+        ))
+    if order == 'created':
+        # "Newest added" is a property of the sellable row, not only of the
+        # parent. Use the latest active variation timestamp so a colour added
+        # to an existing product still rises to the top of the intake picker.
+        latest_variant = (
+            db.select(func.max(ShopProductVariant.created_at))
+            .where(ShopProductVariant.product_id == ShopProduct.id)
+            .where(ShopProductVariant.is_active.is_(True))
+            .correlate(ShopProduct)
+            .scalar_subquery()
+        )
+        q = q.order_by(
+            func.coalesce(latest_variant, ShopProduct.created_at).desc(),
+            ShopProduct.created_at.desc(),
+            ShopProduct.id.desc(),
+        )
+    else:
+        q = q.order_by(ShopProduct.name, ShopProduct.id)
     rows = []
     for product in q.limit(300).all():
         variants = [v for v in product.variants if v.is_active]
+        if order == 'created':
+            # Within a product, show the most recently added sellable row
+            # first so the picker matches the sheet order operators expect.
+            variants.sort(
+                key=lambda v: (v.created_at or product.created_at, v.id),
+                reverse=True,
+            )
         targets = variants or [None]
         for variant in targets:
             target = variant if variant is not None else product

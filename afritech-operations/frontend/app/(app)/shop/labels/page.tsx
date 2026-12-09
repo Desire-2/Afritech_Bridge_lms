@@ -1,11 +1,12 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { api, can } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useFetch } from '@/lib/use-fetch';
 import { P } from '@/lib/permissions';
+import { isNewlyAdded } from '@/lib/recent';
 import { PageHeader, Loading, ErrorAlert, EmptyState, SelectAllCheckbox } from '@/components/ui';
 import { Field, TextInput, SelectInput } from '@/components/form';
 import { barcodeSvg } from '@/lib/barcode-render';
@@ -25,11 +26,20 @@ type LabelRow = {
   copies: number;
   on_hand: number;
   has_variants: boolean;
+  created_at?: string | null;
 };
 
 type Printable = LabelRow & { copies: number };
 
 const GTIN_PRINTABLE = ['EAN_13', 'UPC_A'];
+/** Mirrors the per-row and per-sheet limits in the label API. */
+const MAX_COPIES = 500;
+const MAX_LABELS = 500;
+
+function clampCopies(value: number, minimum = 1): number {
+  if (!Number.isFinite(value)) return minimum;
+  return Math.max(minimum, Math.min(MAX_COPIES, Math.floor(value)));
+}
 
 function printFormat(row: Printable): string {
   const stored = String(row.barcode_format || '').toUpperCase();
@@ -58,12 +68,15 @@ export default function BarcodeLabelsPage() {
   const canEdit = can(user, P.shopProductsEdit) || can(user, P.shopProductsCreate);
 
   const [q, setQ] = useState('');
+  const [order, setOrder] = useState<'created' | 'name'>('created');
   const [codeOnly, setCodeOnly] = useState(false);
   const [mode, setMode] = useState<'variation' | 'unit' | 'custom'>('variation');
   const [copies, setCopies] = useState(1);
   const [columns, setColumns] = useState(3);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
-  const [customCopies, setCustomCopies] = useState<Record<string, number>>({});
+  /** Per-row label counts keyed like the selection. Raw text so a count can
+   * be cleared and retyped without the field snapping back mid-edit. */
+  const [customCopies, setCustomCopies] = useState<Record<string, string>>({});
   const [labels, setLabels] = useState<Printable[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -71,10 +84,26 @@ export default function BarcodeLabelsPage() {
 
   const { data, error: loadError, loading, reload } = useFetch<any>(
     canView ? '/api/shop/barcode-labels' : '',
-    [q],
-    { q: q || undefined },
+    [q, order],
+    { q: q || undefined, order },
   );
   const rows: LabelRow[] = data?.items || [];
+
+  // Stock received in another tab can mint a product or variation while this
+  // picker is open. Refresh when the operator comes back so the newest row is
+  // already at the top instead of needing a manual browser reload.
+  useEffect(() => {
+    if (!canView) return;
+    const refresh = () => reload();
+    const onVisible = () => { if (!document.hidden) refresh(); };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [canView, reload]);
+
   const withCode = rows.filter((row) => row.barcode).length;
   const visibleRows = codeOnly ? rows.filter((row) => !!row.barcode) : rows;
   const chosen = rows.filter((row) => selected[keyOf(row)]);
@@ -89,6 +118,78 @@ export default function BarcodeLabelsPage() {
     [labels],
   );
 
+  /** Default quantity for a row when the operator has not overridden it. */
+  function defaultCopies(row: LabelRow): number {
+    if (mode === 'unit') {
+      return Math.min(MAX_COPIES, Math.max(0, Number(row.on_hand) || 0));
+    }
+    if (mode === 'custom') return clampCopies(copies);
+    return 1;
+  }
+
+  function parseCount(raw: string | undefined): number | null {
+    if (raw === undefined || raw.trim() === '') return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return null;
+    return Math.floor(value);
+  }
+
+  /** What will actually be asked for: explicit row count or the mode default. */
+  function effectiveCopies(row: LabelRow): number {
+    const parsed = parseCount(customCopies[keyOf(row)]);
+    if (parsed === null) return defaultCopies(row);
+    return clampCopies(parsed);
+  }
+
+  function displayCopies(row: LabelRow): string {
+    const raw = customCopies[keyOf(row)];
+    return raw !== undefined ? raw : String(defaultCopies(row));
+  }
+
+  const estimatedLabels = chosenWithCode.reduce((sum, row) => sum + effectiveCopies(row), 0);
+  const overLimit = estimatedLabels > MAX_LABELS;
+  const hasOverrides = Object.keys(customCopies).length > 0;
+
+  /** Counts, selection or quantity changes make an already built sheet stale. */
+  function invalidatePreview() {
+    setLabels(null);
+    setMissing([]);
+    setError('');
+  }
+
+  function changeMode(next: 'variation' | 'unit' | 'custom') {
+    setMode(next);
+    // Per-row counts are explicit operator choices, so they survive a change
+    // of default basis; rows without one follow the new default.
+    invalidatePreview();
+  }
+
+  function setLineCount(row: LabelRow, raw: string) {
+    if (raw !== '' && !/^\d+$/.test(raw)) return;
+    setCustomCopies((current) => ({ ...current, [keyOf(row)]: raw }));
+    invalidatePreview();
+  }
+
+  function commitLineCount(row: LabelRow) {
+    setCustomCopies((current) => {
+      const key = keyOf(row);
+      const raw = current[key];
+      if (raw === undefined) return current;
+      const next = { ...current };
+      if (raw.trim() === '') {
+        delete next[key]; // fall back to the mode default
+        return next;
+      }
+      next[key] = String(clampCopies(Number(raw)));
+      return next;
+    });
+  }
+
+  function resetCounts() {
+    setCustomCopies({});
+    invalidatePreview();
+  }
+
   function toggle(row: LabelRow) {
     if (!row.barcode) return;
     setSelected((current) => {
@@ -98,6 +199,7 @@ export default function BarcodeLabelsPage() {
       else next[key] = true;
       return next;
     });
+    invalidatePreview();
   }
 
   function selectRows(targets: LabelRow[], value: boolean) {
@@ -111,10 +213,12 @@ export default function BarcodeLabelsPage() {
       });
       return next;
     });
+    invalidatePreview();
   }
 
   function clearSelection() {
     setSelected({});
+    invalidatePreview();
   }
 
   async function preview() {
@@ -122,13 +226,19 @@ export default function BarcodeLabelsPage() {
     setError('');
     setMissing([]);
     try {
-      const items = chosen.map((row) => ({
-        product_id: row.product_id,
-        variant_id: row.variant_id || undefined,
-        copies: mode === 'custom'
-          ? Math.max(1, Number(customCopies[keyOf(row)] || copies))
-          : undefined,
-      }));
+      const items = chosen.map((row) => {
+        const override = parseCount(customCopies[keyOf(row)]);
+        const item: any = {
+          product_id: row.product_id,
+          variant_id: row.variant_id || undefined,
+        };
+        // Custom mode needs a count on every line. In the other modes the
+        // backend supplies the default (1 per variation / on-hand units),
+        // except where the operator overrode that row.
+        if (mode === 'custom') item.copies = effectiveCopies(row);
+        else if (override !== null) item.copies = clampCopies(override);
+        return item;
+      });
       const res: any = await api('/api/shop/barcode-labels', {
         method: 'POST',
         body: { items, mode, generate_missing: canEdit },
@@ -216,11 +326,18 @@ export default function BarcodeLabelsPage() {
                 <div className="fw-semibold">Choose variations</div>
                 <div className="small text-muted">Select the variations to include on this label sheet.</div>
               </div>
-              <div className="d-flex align-items-center gap-2">
+              <div className="d-flex align-items-center gap-2 flex-wrap">
                 <span className="badge border bg-secondary-subtle text-secondary">{withCode} with codes</span>
                 <span className="badge border bg-primary-subtle text-primary" role="status" aria-live="polite" aria-atomic="true">
                   {chosenWithCode.length} selected
                 </span>
+                {!!chosenWithCode.length && (
+                  <span className={`badge border ${overLimit
+                    ? 'bg-danger-subtle text-danger border-danger-subtle'
+                    : 'bg-success-subtle text-success border-success-subtle'}`}>
+                    {estimatedLabels} label{estimatedLabels === 1 ? '' : 's'}
+                  </span>
+                )}
               </div>
             </div>
             <div className="card-body">
@@ -234,6 +351,17 @@ export default function BarcodeLabelsPage() {
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
                 />
+                <label className="visually-hidden" htmlFor="labels-sort">Sort variations</label>
+                <select
+                  id="labels-sort"
+                  className="form-select form-select-sm"
+                  style={{ maxWidth: 170 }}
+                  value={order}
+                  onChange={(e) => setOrder(e.target.value as 'created' | 'name')}
+                >
+                  <option value="created">Newest added first</option>
+                  <option value="name">Name (A–Z)</option>
+                </select>
                 <div className="form-check form-switch mb-0">
                   <input
                     id="labels-code-only"
@@ -256,13 +384,28 @@ export default function BarcodeLabelsPage() {
                 <button type="button" className="btn btn-sm btn-outline-secondary" disabled={!chosen.length} onClick={clearSelection}>
                   Clear
                 </button>
+                {hasOverrides && (
+                  <button type="button" className="btn btn-sm btn-outline-secondary" onClick={resetCounts}>
+                    <i className="bi bi-arrow-counterclockwise me-1" aria-hidden="true" />
+                    Reset counts
+                  </button>
+                )}
               </div>
               <div className="small text-muted mb-2">
                 Showing <b className="text-body">{visibleRows.length}</b> of <b className="text-body">{rows.length}</b> variations.
                 {rows.length > withCode && (
                   <span> {rows.length - withCode} missing a code can be fixed in the catalogue.</span>
                 )}
+                <span className="d-block">
+                  Select a variation, then change its <b className="text-body">Labels</b> count to print a custom quantity for that product.
+                </span>
               </div>
+              {overLimit && (
+                <div className="alert alert-warning py-2 small mb-2" role="alert">
+                  A single sheet can hold {MAX_LABELS} labels — reduce the counts below
+                  (currently {estimatedLabels}).
+                </div>
+              )}
 
               {loading ? (
                 <Loading label="Loading variations…" />
@@ -289,7 +432,7 @@ export default function BarcodeLabelsPage() {
                         <th scope="col">SKU</th>
                         <th scope="col">Barcode</th>
                         <th scope="col" className="text-end">On hand</th>
-                        {mode === 'custom' && <th scope="col" style={{ width: 92 }}>Copies</th>}
+                        <th scope="col" className="text-end" style={{ width: 104 }}>Labels</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -317,12 +460,20 @@ export default function BarcodeLabelsPage() {
                                   onClick={() => toggle(row)}
                                 >
                                   <span className="fw-semibold">{row.product}</span>
+                                  {isNewlyAdded(row.created_at) && (
+                                    <span className="badge border bg-info-subtle text-info ms-1" title="Added in the last 7 days">New</span>
+                                  )}
                                   {row.variant && <span className="small text-muted d-block">{row.variant}</span>}
                                   {row.attribute_text && <span className="small text-muted d-block">{row.attribute_text}</span>}
                                 </button>
                               ) : (
                                 <>
-                                  <div className="fw-semibold">{row.product}</div>
+                                  <div className="fw-semibold">
+                                    {row.product}
+                                    {isNewlyAdded(row.created_at) && (
+                                      <span className="badge border bg-info-subtle text-info ms-1" title="Added in the last 7 days">New</span>
+                                    )}
+                                  </div>
                                   {row.variant && <div className="small text-muted">{row.variant}</div>}
                                   {row.attribute_text && <div className="small text-muted">{row.attribute_text}</div>}
                                 </>
@@ -333,22 +484,26 @@ export default function BarcodeLabelsPage() {
                               {row.barcode || <span className="badge border bg-warning-subtle text-warning">Missing code</span>}
                             </td>
                             <td className="text-end">{row.on_hand}</td>
-                            {mode === 'custom' && (
-                              <td>
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={200}
-                                  className="form-control form-control-sm"
-                                  value={customCopies[key] ?? copies}
-                                  disabled={!hasCode}
-                                  aria-label={`Copies for ${row.name}`}
-                                  onChange={(e) => setCustomCopies((c) => ({
-                                    ...c, [key]: Math.max(1, Math.min(200, Number(e.target.value) || 1)),
-                                  }))}
-                                />
-                              </td>
-                            )}
+                            <td className="text-end">
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min={1}
+                                max={MAX_COPIES}
+                                step={1}
+                                className="form-control form-control-sm label-copies-input ms-auto"
+                                value={displayCopies(row)}
+                                disabled={!hasCode || !selected[key]}
+                                aria-label={`Labels to print for ${row.name}`}
+                                title={!hasCode
+                                  ? 'Add a barcode before printing this variation'
+                                  : !selected[key]
+                                    ? 'Select this variation to set its label count'
+                                    : 'Labels to print for this variation'}
+                                onChange={(e) => setLineCount(row, e.target.value)}
+                                onBlur={() => commitLineCount(row)}
+                              />
+                            </td>
                           </tr>
                         );
                       })}
@@ -366,13 +521,16 @@ export default function BarcodeLabelsPage() {
             <div className="card-body">
               <div className="row g-3">
                 <div className="col-sm-7">
-                  <Field label="What to print">
-                    <SelectInput value={mode} onChange={(e) => setMode(e.target.value as any)}>
-                      <option value="variation">One label per variation</option>
-                      <option value="unit">One label per unit on hand</option>
-                      <option value="custom">Custom copies per variation</option>
+                  <Field label="Default quantity">
+                    <SelectInput value={mode} onChange={(e) => changeMode(e.target.value as any)}>
+                      <option value="variation">1 label per variation</option>
+                      <option value="unit">1 per unit on hand</option>
+                      <option value="custom">Fixed number</option>
                     </SelectInput>
                   </Field>
+                  <div className="form-text">
+                    The <b>Labels</b> column overrides the default for any selected variation.
+                  </div>
                 </div>
                 <div className="col-sm-5">
                   <Field label="Labels per row">
@@ -385,11 +543,14 @@ export default function BarcodeLabelsPage() {
                 </div>
               </div>
               {mode === 'custom' && (
-                <div style={{ maxWidth: 160 }}>
-                  <Field label="Default copies" hint="Each row can override this.">
+                <div style={{ maxWidth: 180 }}>
+                  <Field label="Default labels per variation" hint="Each selected row can override this.">
                     <TextInput
-                      type="number" min={1} max={200} value={copies}
-                      onChange={(e) => setCopies(Math.max(1, Math.min(200, Number(e.target.value) || 1)))}
+                      type="number" min={1} max={MAX_COPIES} value={copies}
+                      onChange={(e) => {
+                        setCopies(clampCopies(Number(e.target.value) || 1));
+                        invalidatePreview();
+                      }}
                     />
                   </Field>
                 </div>
@@ -401,10 +562,14 @@ export default function BarcodeLabelsPage() {
               <button
                 type="button"
                 className="btn btn-primary w-100"
-                disabled={!chosen.length || busy}
+                disabled={!chosen.length || busy || overLimit}
                 onClick={preview}
               >
-                {busy ? 'Preparing…' : `Build sheet${chosen.length ? ` (${chosen.length})` : ''}`}
+                {busy
+                  ? 'Preparing…'
+                  : chosenWithCode.length
+                    ? `Build sheet · ${estimatedLabels} label${estimatedLabels === 1 ? '' : 's'}`
+                    : `Build sheet${chosen.length ? ` (${chosen.length})` : ''}`}
               </button>
             </div>
           </div>

@@ -350,6 +350,67 @@ class TestLabelApi:
         assert unit.status_code == 200, unit.get_data(as_text=True)
         assert unit.get_json()['label_count'] == 6
 
+    def test_per_row_copies_override_every_mode(self, client, admin_hdr):
+        product, variants = _create_family(client, admin_hdr, 2)
+        assert _intake(client, admin_hdr, product,
+                       [(variants[0], 4), (variants[1], 2)]).status_code == 201
+
+        # Variation mode defaults to one per variation, but each row can carry
+        # its own count.
+        mixed = client.post(LABEL_URL, headers=admin_hdr, json={
+            'mode': 'variation',
+            'items': [
+                {'product_id': product['id'], 'variant_id': variants[0]['id'],
+                 'copies': 6},
+                {'product_id': product['id'], 'variant_id': variants[1]['id']},
+            ],
+        })
+        assert mixed.status_code == 200, mixed.get_data(as_text=True)
+        assert [row['copies'] for row in mixed.get_json()['labels']] == [6, 1]
+        assert mixed.get_json()['label_count'] == 7
+
+        # Unit mode still defaults to what is on hand, while an explicit row
+        # count overrides that row only.
+        unit = client.post(LABEL_URL, headers=admin_hdr, json={
+            'mode': 'unit', 'branch_id': _branch('HQ'),
+            'items': [
+                {'product_id': product['id'], 'variant_id': variants[0]['id'],
+                 'copies': 3},
+                {'product_id': product['id'], 'variant_id': variants[1]['id']},
+            ],
+        })
+        assert unit.status_code == 200, unit.get_data(as_text=True)
+        assert [row['copies'] for row in unit.get_json()['labels']] == [3, 2]
+
+        # A single row is clamped to the maximum, and the total run is capped.
+        capped = client.post(LABEL_URL, headers=admin_hdr, json={
+            'mode': 'variation',
+            'items': [{'product_id': product['id'],
+                       'variant_id': variants[0]['id'], 'copies': 501}],
+        })
+        assert capped.status_code == 200, capped.get_data(as_text=True)
+        assert capped.get_json()['label_count'] == 500
+
+        too_many = client.post(LABEL_URL, headers=admin_hdr, json={
+            'mode': 'variation',
+            'items': [
+                {'product_id': product['id'], 'variant_id': variants[0]['id'],
+                 'copies': 500},
+                {'product_id': product['id'], 'variant_id': variants[1]['id'],
+                 'copies': 500},
+            ],
+        })
+        assert too_many.status_code == 400, too_many.get_data(as_text=True)
+        assert too_many.get_json()['code'] == 'too_many_labels'
+
+        invalid = client.post(LABEL_URL, headers=admin_hdr, json={
+            'mode': 'variation',
+            'items': [{'product_id': product['id'],
+                       'variant_id': variants[0]['id'], 'copies': 'many'}],
+        })
+        assert invalid.status_code == 400
+        assert invalid.get_json()['code'] == 'invalid_copies'
+
     def test_missing_code_is_reported_then_generated_with_permission(self, client, admin_hdr):
         product, variants = _create_family(
             client, admin_hdr, 1, barcode_for_first='')
@@ -453,6 +514,33 @@ class TestVariationLookup:
         assert all(row['barcode'] for row in rows)
         assert next(row for row in rows
                     if row['variant_id'] == variants[0]['id'])['on_hand'] == 2
+
+    def test_newest_added_order_surfaces_recent_products_and_variations(self, client, admin_hdr):
+        _create_family(client, admin_hdr, 1)
+        newer, newer_variants = _create_family(client, admin_hdr, 3)
+
+        r = client.get(LABEL_URL, headers=admin_hdr,
+                       query_string={'order': 'created'})
+        assert r.status_code == 200, r.get_data(as_text=True)
+        items = r.get_json()['items']
+        newest_rows = [row for row in items if row['product_id'] == newer['id']]
+        assert newest_rows
+        # The most recently created product leads the list and every row
+        # carries the timestamp the front-end uses for its "New" badge.
+        assert items[0]['product_id'] == newer['id']
+        assert all(row['created_at'] for row in newest_rows)
+        # Within a product the newest variation is listed first.
+        latest_id = max(v['id'] for v in newer_variants)
+        assert newest_rows[0]['variant_id'] == latest_id
+
+        # A variation match still works with the recency query; the old
+        # join + DISTINCT broke ORDER BY on PostgreSQL.
+        by_variant = client.get(
+            LABEL_URL, headers=admin_hdr,
+            query_string={'order': 'created', 'q': newer_variants[0]['sku']})
+        assert by_variant.status_code == 200, by_variant.get_data(as_text=True)
+        assert any(row['variant_id'] == newer_variants[0]['id']
+                   for row in by_variant.get_json()['items'])
 
 
 # ── I. permissions ──────────────────────────────────────────────────────────

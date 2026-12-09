@@ -6,6 +6,7 @@ import { api, can, fmtMoney } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useFetch } from '@/lib/use-fetch';
 import { P } from '@/lib/permissions';
+import { isNewlyAdded } from '@/lib/recent';
 import { PageHeader, Loading, ErrorAlert, EmptyState, SelectAllCheckbox } from '@/components/ui';
 import { Field, TextInput, SelectInput, TextArea } from '@/components/form';
 
@@ -23,6 +24,7 @@ type Variation = {
   barcode: string | null;
   attribute_text?: string;
   on_hand: number;
+  created_at?: string | null;
 };
 
 type LineState = { quantity: string; unit_cost: string };
@@ -60,6 +62,7 @@ export default function BulkStockIntakePage() {
   const [supplierId, setSupplierId] = useState('');
   const [notes, setNotes] = useState('');
   const [q, setQ] = useState('');
+  const [order, setOrder] = useState<'created' | 'name'>('created');
   const [category, setCategory] = useState('');
   const [brand, setBrand] = useState('');
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -83,8 +86,8 @@ export default function BulkStockIntakePage() {
 
   const { data, error: loadError, loading, reload } = useFetch<any>(
     canReceive ? '/api/shop/barcode-labels' : '',
-    [q],
-    { q: q || undefined, order: 'created' },
+    [q, order],
+    { q: q || undefined, order },
   );
   const rows: Variation[] = data?.items || [];
 
@@ -443,6 +446,11 @@ export default function BulkStockIntakePage() {
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
                   />
+                  <label className="visually-hidden" htmlFor="intake-sort">Sort variations</label>
+                  <select id="intake-sort" className="form-select form-select-sm" style={{ maxWidth: 170 }} value={order} onChange={(e) => setOrder(e.target.value as 'created' | 'name')}>
+                    <option value="created">Newest added first</option>
+                    <option value="name">Name (A–Z)</option>
+                  </select>
                   <label className="visually-hidden" htmlFor="intake-category">Filter by category</label>
                   <select id="intake-category" className="form-select form-select-sm" style={{ maxWidth: 180 }} value={category} onChange={(e) => setCategory(e.target.value)}>
                     <option value="">All categories</option>
@@ -535,6 +543,9 @@ export default function BulkStockIntakePage() {
                                   aria-pressed={!!selected[key]}
                                   onClick={() => toggle(row)}>
                                   <span className="fw-semibold">{row.product}</span>
+                                  {isNewlyAdded(row.created_at) && (
+                                    <span className="badge border bg-info-subtle text-info ms-1" title="Added in the last 7 days">New</span>
+                                  )}
                                   {row.variant && <span className="small text-muted d-block">{row.variant}</span>}
                                   {row.attribute_text && <span className="small text-muted d-block">{row.attribute_text}</span>}
                                 </button>

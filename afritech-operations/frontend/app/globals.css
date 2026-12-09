@@ -1365,3 +1365,16 @@ a:hover { color: var(--bs-link-hover-color); }
   background: var(--surface);
   color: var(--text-3);
 }
+
+/* Per-row label quantity inputs in the label builder */
+.label-copies-input {
+  max-width: 78px;
+  min-width: 62px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  padding-right: 0.35rem;
+}
+.label-copies-input:disabled {
+  background-color: var(--surface-2);
+  color: var(--text-3);
+}

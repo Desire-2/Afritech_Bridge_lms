@@ -8,6 +8,7 @@ import { useFetch } from '@/lib/use-fetch';
 import { ApiClientError, api, can, fmtDateTime, fmtMoney } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { P } from '@/lib/permissions';
+import { isNewlyAdded } from '@/lib/recent';
 import { PageHeader, Loading, ErrorAlert, EmptyState, Pagination, Modal, Badge, ConfirmDialog, SelectAllCheckbox } from '@/components/ui';
 import { Field, TextInput, SelectInput, TextArea } from '@/components/form';
 import { BarcodeInput, BarcodeScanner, BarcodeStatus } from '@/components/shop';
@@ -185,8 +186,9 @@ function CatalogInner() {
   const [page, setPage] = useState(1);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
-  const { data, error, loading, reload } = useFetch('/api/shop/products', [page, q, status],
-    { page, per_page: 15, q: q || undefined, status: status || undefined });
+  const [order, setOrder] = useState<'created' | 'name'>('created');
+  const { data, error, loading, reload } = useFetch('/api/shop/products', [page, q, status, order],
+    { page, per_page: 15, q: q || undefined, status: status || undefined, order });
   const items = data?.items || [];
 
   // Bulk selection (archive). Selection is scoped to the current list view.
@@ -203,7 +205,7 @@ function CatalogInner() {
   useEffect(() => {
     // Changing the visible result set makes row-level selection ambiguous.
     setSelectedIds({});
-  }, [page, q, status]);
+  }, [page, q, status, order]);
 
   function toggleSelected(id: number) {
     setSelectedIds((current) => ({ ...current, [id]: !current[id] }));
@@ -1213,6 +1215,11 @@ function CatalogInner() {
             <option value="discontinued">Discontinued</option>
             <option value="archived">Archived</option>
           </select>
+          <select className="form-select form-select-sm" style={{ width: 180 }} value={order}
+            onChange={(e) => { setOrder(e.target.value as 'created' | 'name'); setPage(1); }} aria-label="Sort products">
+            <option value="created">Newest added first</option>
+            <option value="name">Name (A–Z)</option>
+          </select>
         </div>
       </div>
 
@@ -1295,7 +1302,12 @@ function CatalogInner() {
                           />
                         </td>
                       )}
-                      <td className="fw-semibold">{p.name}</td>
+                      <td className="fw-semibold">
+                        {p.name}
+                        {isNewlyAdded(p.created_at) && (
+                          <span className="badge border bg-info-subtle text-info ms-1" title="Added in the last 7 days">New</span>
+                        )}
+                      </td>
                       <td className="font-monospace small">{p.sku}</td>
                       <td className="font-monospace small">{p.barcode || <span className="text-muted">—</span>}</td>
                       <td>{p.category || <span className="text-muted">—</span>}</td>
