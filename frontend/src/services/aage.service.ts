@@ -11,6 +11,7 @@
  * students' artifacts are deliberately not modelled or requested here.
  */
 
+import axios from 'axios';
 import apiClient from '@/lib/api-client';
 import { ApiErrorHandler } from '@/lib/error-handler';
 
@@ -31,6 +32,7 @@ export interface AageErrorInfo {
   code?: string;
   message?: string;
   details?: unknown;
+  status?: number;
 }
 
 /**
@@ -41,12 +43,14 @@ export interface AageErrorInfo {
 export class AageError extends Error {
   readonly code?: string;
   readonly details?: unknown;
+  readonly status?: number;
 
   constructor(message: string, info: AageErrorInfo = {}) {
     super(message);
     this.name = 'AageError';
     this.code = info.code;
     this.details = info.details;
+    this.status = info.status;
     // Required so `instanceof AageError` works with downleveled targets.
     Object.setPrototypeOf(this, AageError.prototype);
   }
@@ -61,7 +65,7 @@ function isEnvelopeLike(record: Record<string, unknown>): boolean {
 }
 
 /** Convert an error envelope into a typed error without losing structured fields. */
-function toAageError(record: Record<string, unknown>): AageError {
+function toAageError(record: Record<string, unknown>, status?: number): AageError {
   const rawError = record.error;
   let code: string | undefined;
   let message: string | undefined;
@@ -80,12 +84,32 @@ function toAageError(record: Record<string, unknown>): AageError {
   return new AageError(message || fallback || 'The request was rejected by the server', {
     code,
     details,
+    status,
   });
 }
 
-/** Keep structured AAGE errors intact; use the shared handler for transport errors. */
+/**
+ * Keep structured AAGE errors intact; use the shared handler for transport
+ * errors.
+ *
+ * Axios rejects non-2xx responses before the service can unwrap them, so a
+ * 409 `rubric_graded_locked` would otherwise be flattened into an ApiError and
+ * lose both `code` and `details`. Converting the response body here preserves
+ * the contract the UI relies on (e.g. the rubric fork prompt).
+ */
 function handleRequestError(error: unknown): never {
   if (error instanceof AageError) throw error;
+
+  if (axios.isAxiosError(error)) {
+    const data: unknown = error.response?.data;
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      const record = data as Record<string, unknown>;
+      if (record.success === false || 'error' in record) {
+        throw toAageError(record, error.response?.status);
+      }
+    }
+  }
+
   throw ApiErrorHandler.handleError(error);
 }
 

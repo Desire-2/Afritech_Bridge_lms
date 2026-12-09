@@ -17,6 +17,7 @@ import {
   Send,
 } from 'lucide-react';
 import { Course } from '@/types/api';
+import { errorMessage } from '@/lib/api-error-message';
 import GradingService, { AssignmentSubmission, ProjectSubmission } from '@/services/grading.service';
 import AageService, {
   AAGE_MAX_PER_PAGE,
@@ -380,7 +381,7 @@ export default function GradingQueue({
 
         setRows(loadedRows);
       } catch (err: unknown) {
-        setError((err as { message?: string })?.message || 'Unable to load the grading queue.');
+        setError(errorMessage(err, 'Unable to load the grading queue.'));
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -514,7 +515,7 @@ export default function GradingQueue({
       }
       await Promise.all([load(true), loadReviews(filters.course_id)]);
     } catch (err: unknown) {
-      const message = (err as { message?: string })?.message || `Unable to ${action} this job.`;
+      const message = errorMessage(err, `Unable to ${action} this job.`);
       setError(message);
       toast.error(message);
     } finally {
@@ -527,7 +528,7 @@ export default function GradingQueue({
     try {
       setSelectedResult(await AageService.getResult(row.resultId));
     } catch (err: unknown) {
-      toast.error((err as { message?: string })?.message || 'Unable to load the result.');
+      toast.error(errorMessage(err, 'Unable to load the result.'));
     }
   };
 

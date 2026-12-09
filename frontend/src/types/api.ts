@@ -484,8 +484,11 @@ export interface User {
 }
 
 export interface LoginRequest {
-  email: string;
+  /** Email address or username, as accepted by the backend login route. */
+  identifier: string;
   password: string;
+  /** Legacy alias kept for callers that still build an email-only payload. */
+  email?: string;
 }
 
 export interface RegisterRequest {

@@ -202,7 +202,7 @@ export const EnhancedAuthProvider = ({ children }: { children: ReactNode }) => {
     clearAuthState();
     
     // Redirect to login with return path
-    const redirectPath = path || pathname;
+    const redirectPath = path || pathname || '/';
     router.push(`/auth/login?redirect=${encodeURIComponent(redirectPath)}&error=unauthorized`);
   };
 
@@ -210,7 +210,7 @@ export const EnhancedAuthProvider = ({ children }: { children: ReactNode }) => {
     const error = createError(
       'FORBIDDEN',
       `Access denied. Required role: ${requiredRole}`,
-      { path, requiredRole, userRole: user?.role }
+      { path, requiredRole, userRole: user?.role ?? undefined }
     );
     setLastError(error);
     
@@ -362,7 +362,9 @@ export const EnhancedAuthProvider = ({ children }: { children: ReactNode }) => {
       
       // Store tokens
       localStorage.setItem('token', authData.access_token);
-      localStorage.setItem('refreshToken', authData.refresh_token);
+      if (authData.refresh_token) {
+        localStorage.setItem('refreshToken', authData.refresh_token);
+      }
       
       // Update state
       setToken(authData.access_token);

@@ -13,6 +13,7 @@ import {
   Settings2,
   Sparkles,
 } from 'lucide-react';
+import { errorMessage } from '@/lib/api-error-message';
 import AageService, {
   CalibrationRun,
   EvaluatorConfig,
@@ -126,7 +127,7 @@ export default function LearningDashboard({
       toast.success(successMessage);
       await refresh();
     } catch (err: unknown) {
-      const message = (err as { message?: string })?.message || 'Action failed.';
+      const message = errorMessage(err, 'Action failed.');
       setError(message);
       toast.error(message);
     } finally {

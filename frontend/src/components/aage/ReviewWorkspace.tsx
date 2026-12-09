@@ -17,6 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Course } from '@/types/api';
+import { errorMessage } from '@/lib/api-error-message';
 import GradingService from '@/services/grading.service';
 import AageService, {
   CriterionScore,
@@ -150,7 +151,7 @@ export default function ReviewWorkspace({
       );
       return true;
     } catch (err: unknown) {
-      setError((err as { message?: string })?.message || 'Unable to load pending reviews.');
+      setError(errorMessage(err, 'Unable to load pending reviews.'));
       setPending([]);
       return false;
     } finally {
@@ -204,7 +205,7 @@ export default function ReviewWorkspace({
         setHistory([]);
       }
     } catch (err: unknown) {
-      setError((err as { message?: string })?.message || 'Unable to load the review.');
+      setError(errorMessage(err, 'Unable to load the review.'));
       setReview(null);
       setResult(null);
       return false;
@@ -296,7 +297,7 @@ export default function ReviewWorkspace({
       toast.success(message);
       if (terminal) setReviewId(nextReviewId);
     } catch (err: unknown) {
-      const message = (err as { message?: string })?.message || 'Unable to complete the review action.';
+      const message = errorMessage(err, 'Unable to complete the review action.');
       setError(message);
       toast.error(message);
     } finally {

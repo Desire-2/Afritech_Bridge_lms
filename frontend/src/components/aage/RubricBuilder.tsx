@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Course } from '@/types/api';
+import { errorMessage } from '@/lib/api-error-message';
 import CourseCreationService from '@/services/course-creation.service';
 import AageService, {
   AageError,
@@ -161,7 +162,7 @@ export default function RubricBuilder({ courses }: { courses: Course[] }) {
       // Typed not_found is the normal "no rubric yet" state. Decide by code,
       // never by matching backend prose.
       if (!isAageNotFound(err)) {
-        setError((err as { message?: string })?.message || 'Unable to load the rubric.');
+        setError(errorMessage(err, 'Unable to load the rubric.'));
       }
     } finally {
       setLoading(false);
@@ -260,7 +261,7 @@ export default function RubricBuilder({ courses }: { courses: Course[] }) {
       );
       toast.success('AI rubric generated. Review and approve it before use.');
     } catch (err: unknown) {
-      setError((err as { message?: string })?.message || 'Unable to generate the rubric.');
+      setError(errorMessage(err, 'Unable to generate the rubric.'));
     } finally {
       setGenerating(false);
     }
@@ -325,7 +326,7 @@ export default function RubricBuilder({ courses }: { courses: Course[] }) {
           : 'Rubric saved.'
       );
     } catch (err: unknown) {
-      setError((err as { message?: string })?.message || 'Unable to save the rubric.');
+      setError(errorMessage(err, 'Unable to save the rubric.'));
     } finally {
       setSaving(false);
     }
@@ -345,7 +346,7 @@ export default function RubricBuilder({ courses }: { courses: Course[] }) {
       setVersions(await AageService.getRubricVersions(kind, assessmentId!).catch(() => []));
       toast.success('Rubric approved and version snapshotted.');
     } catch (err: unknown) {
-      setError((err as { message?: string })?.message || 'Unable to approve the rubric.');
+      setError(errorMessage(err, 'Unable to approve the rubric.'));
     } finally {
       setApproving(false);
     }

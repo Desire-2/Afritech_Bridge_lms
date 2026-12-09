@@ -59,6 +59,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const lastActivityRef = useRef<number>(Date.now());
   // Keeps idle-timeout callbacks calling the latest `logout` closure
   const logoutRef = useRef<(message?: string) => void>(() => {});
+  // Share overlapping refresh attempts (timer + interceptor event + startup)
+  // instead of firing several /auth/refresh calls on a slow connection.
+  const refreshPromiseRef = useRef<Promise<boolean> | null>(null);
+  // True only when the server explicitly rejected the refresh token. A
+  // network failure must not wipe a still-valid saved session.
+  const refreshAuthFailureRef = useRef(false);
   const router = useRouter();
   
   // Apply hydration fix
@@ -220,6 +226,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             console.log('⚠️ Token expired, attempting refresh...');
             const refreshSuccess = await refreshToken();
             if (!refreshSuccess) {
+              // Keep a cached session through a temporary outage. Only an
+              // explicit rejection of the refresh token should erase it.
+              if (!refreshAuthFailureRef.current && storedUser) {
+                console.log('⚠️ Refresh unavailable - keeping cached session for retry');
+                setUser(JSON.parse(storedUser));
+                setIsAuthenticated(true);
+                setIsLoading(false);
+                return;
+              }
+
               console.log('❌ Refresh failed, clearing auth data');
               localStorage.removeItem('token');
               localStorage.removeItem('refreshToken');
@@ -302,14 +318,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     setIsLoading(true);
     try {
-      // Increased timeout for better reliability with slower connections
-      const userPromise = AuthService.getCurrentUser();
-      const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('Profile fetch timeout')), 8000)
-      );
-      
-      const userData = await Promise.race([userPromise, timeoutPromise]);
-      setUser(userData as User);
+      // Let the shared API client's timeout govern the request. The previous
+      // 8 second race aborted valid profile loads on slow mobile connections
+      // and made the app feel like it required a fast, stable link.
+      const userData = await AuthService.getCurrentUser();
+      setUser(userData);
       setIsAuthenticated(true);
       
       // Cache user data for offline/error scenarios
@@ -356,7 +369,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       
       // Store tokens and set state
       localStorage.setItem('token', authData.access_token);
-      localStorage.setItem('refreshToken', authData.refresh_token);
+      if (authData.refresh_token) {
+        localStorage.setItem('refreshToken', authData.refresh_token);
+      }
       localStorage.setItem('user', JSON.stringify(authData.user));
       
       setToken(authData.access_token);
@@ -443,30 +458,53 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
    * @returns Whether the refresh was successful
    */
   const refreshToken = async (): Promise<boolean> => {
-    try {
-      const refreshTokenValue = localStorage.getItem('refreshToken');
-      if (!refreshTokenValue) {
-        console.warn('No refresh token available');
-        logout();
+    // Reuse an in-flight refresh so a timer, a 401 event and startup cannot
+    // flood the network with duplicate requests.
+    if (refreshPromiseRef.current) return refreshPromiseRef.current;
+
+    const attempt = (async (): Promise<boolean> => {
+      try {
+        const refreshTokenValue = localStorage.getItem('refreshToken');
+        if (!refreshTokenValue) {
+          console.warn('No refresh token available');
+          refreshAuthFailureRef.current = true;
+          logout();
+          return false;
+        }
+
+        console.log('Refreshing access token...');
+        const response = await AuthService.refreshToken();
+
+        // Update localStorage and state
+        localStorage.setItem('token', response.access_token);
+        setToken(response.access_token);
+        refreshAuthFailureRef.current = false;
+
+        console.log('Token refreshed successfully');
+        return true;
+      } catch (error) {
+        const status = (error as { status?: number } | null)?.status;
+        // Flask-JWT-Extended uses 422 for malformed tokens, 401/403 for
+        // expired or rejected ones.
+        const authFailure =
+          status === 400 || status === 401 || status === 403 || status === 422;
+        refreshAuthFailureRef.current = authFailure;
+        console.error('Token refresh failed:', error);
+
+        // A transient network failure should not kick the user out. Only a
+        // rejected refresh token should end the session.
+        if (authFailure && isAuthenticated) {
+          logout();
+        }
         return false;
       }
+    })();
 
-      console.log('Refreshing access token...');
-      const response = await AuthService.refreshToken();
-      
-      // Update localStorage and state
-      localStorage.setItem('token', response.access_token);
-      setToken(response.access_token);
-      
-      console.log('Token refreshed successfully');
-      return true;
-    } catch (error) {
-      console.error('Token refresh failed:', error);
-      // Only logout if we're currently authenticated (avoid loops)
-      if (isAuthenticated) {
-        logout();
-      }
-      return false;
+    refreshPromiseRef.current = attempt;
+    try {
+      return await attempt;
+    } finally {
+      refreshPromiseRef.current = null;
     }
   };
 

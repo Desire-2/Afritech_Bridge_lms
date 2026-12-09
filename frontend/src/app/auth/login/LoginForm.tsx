@@ -13,7 +13,7 @@ import { ChangePasswordModal } from '@/components/auth/ChangePasswordModal';
 export default function LoginForm() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { isAuthenticated, login, isLoading, user, logout } = useAuth();
+  const { isAuthenticated, login, isLoading, user } = useAuth();
   const isClient = useIsClient();
   
   const registrationSuccess = searchParams.get('registered') === 'true';
@@ -30,7 +30,6 @@ export default function LoginForm() {
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [authCheckTimeout, setAuthCheckTimeout] = useState<number>(0);
   const [initialAuthCheckComplete, setInitialAuthCheckComplete] = useState(false);
   const [showPasswordChangeModal, setShowPasswordChangeModal] = useState(false);
   const [pendingRedirect, setPendingRedirect] = useState<string | null>(null);
@@ -137,28 +136,6 @@ export default function LoginForm() {
   
   // If already authenticated, redirect to appropriate dashboard
   useEffect(() => {
-    // Start auth check timeout only on client side
-    if (isLoading && authCheckTimeout === 0 && typeof window !== 'undefined') {
-      setAuthCheckTimeout(Date.now());
-    }
-
-    // Check for excessive auth loading time
-    if (isLoading && authCheckTimeout > 0) {
-      const elapsed = Date.now() - authCheckTimeout;
-      if (elapsed > 12000) { // 12 seconds timeout
-        console.warn('LoginForm: Auth check timeout, forcing logout');
-        logout();
-        setError('Authentication check timed out. Please try again.');
-        setAuthCheckTimeout(0);
-        return;
-      }
-    }
-
-    // Reset timeout when loading completes
-    if (!isLoading && authCheckTimeout > 0) {
-      setAuthCheckTimeout(0);
-    }
-
     // If the visitor is already signed in (or just finished signing in), send
     // them to the page they asked for or their role dashboard. `force=true`
     // opts out so the user can switch accounts, and the password-change modal
@@ -180,8 +157,6 @@ export default function LoginForm() {
     isAuthenticated,
     isLoading,
     user,
-    logout,
-    authCheckTimeout,
     initialAuthCheckComplete,
     isSubmitting,
     forceLogin,
@@ -227,13 +202,10 @@ export default function LoginForm() {
     try {
       console.log('LoginForm: Submitting login request');
       
-      // Add timeout to login request
-      const loginPromise = login(identifier, password);
-      const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('Login request timed out')), 15000)
-      );
-      
-      const authData = await Promise.race([loginPromise, timeoutPromise]) as any;
+      // Let the shared API client's timeout govern this request. A short
+      // client-side race here used to abort valid logins on slow mobile
+      // connections, which made authentication appear to need a fast link.
+      const authData = await login(identifier, password) as any;
       
       console.log('LoginForm: Login successful');
       
@@ -252,12 +224,6 @@ export default function LoginForm() {
       
     } catch (err: any) {
       console.error('Login submission error:', err);
-      
-      // Handle timeout error
-      if (err.message === 'Login request timed out') {
-        setError('Login request timed out. Please check your connection and try again.');
-        return;
-      }
       
       // Use the error handler to get user-friendly messages
       let errorMessage = 'Login failed. Please try again.';
@@ -651,31 +617,6 @@ export default function LoginForm() {
           )}
         </form>
 
-        {/* Timeout warning for stuck authentication */}
-        {authCheckTimeout > 0 && typeof window !== 'undefined' && (Date.now() - authCheckTimeout) > 8000 && (
-          <div className="mt-4 p-4 bg-yellow-900/50 border border-yellow-700 rounded-lg">
-            <div className="flex items-center gap-2 text-yellow-300 text-sm mb-2">
-              <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-              </svg>
-              Authentication is taking longer than expected
-            </div>
-            <p className="text-slate-300 text-sm mb-3">
-              If you're stuck on this page, try refreshing or clearing your browser cache.
-            </p>
-            <button
-              onClick={() => {
-                localStorage.removeItem('token');
-                localStorage.removeItem('refreshToken');
-                setAuthCheckTimeout(0);
-                window.location.href = '/auth/login';
-              }}
-              className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white text-sm rounded-md transition-colors"
-            >
-              Force Logout & Retry
-            </button>
-          </div>
-        )}
 
         <div className="mt-8">
           <div className="relative">

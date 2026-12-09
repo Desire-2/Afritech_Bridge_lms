@@ -1,5 +1,11 @@
 // API Error Handler - Centralized error handling for API requests
 
+import {
+  extractErrorCode,
+  extractErrorDetails,
+  extractErrorMessage,
+} from '@/lib/api-error-message';
+
 export interface ApiError {
   message: string;
   status?: number;
@@ -27,13 +33,15 @@ export class ApiErrorHandler {
 
     const { status, data } = error.response;
 
-    // Server error with structured response
+    // Server error with structured response. Collapse nested error objects
+    // to a string: returning `{ code, details, message }` as `message` makes
+    // React throw error #31 when the value is rendered.
     if (data && typeof data === 'object') {
       return {
-        message: data.error || data.message || 'An error occurred',
+        message: extractErrorMessage(data) || ApiErrorHandler.getHttpErrorMessage(status),
         status,
-        code: data.code || `HTTP_${status}`,
-        details: data.details || data.data,
+        code: extractErrorCode(data) || `HTTP_${status}`,
+        details: extractErrorDetails(data) ?? (data as { data?: unknown }).data,
         timestamp
       };
     }
@@ -41,7 +49,7 @@ export class ApiErrorHandler {
     // Server error with string response
     if (typeof data === 'string') {
       return {
-        message: data,
+        message: extractErrorMessage(data) || ApiErrorHandler.getHttpErrorMessage(status),
         status,
         code: `HTTP_${status}`,
         timestamp

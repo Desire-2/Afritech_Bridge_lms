@@ -1,14 +1,27 @@
 import { AxiosError } from 'axios';
 import { ApiError } from '@/types/api';
+import {
+  errorMessage,
+  extractErrorCode,
+  extractErrorDetails,
+  extractErrorMessage,
+} from '@/lib/api-error-message';
 
 export class ApiErrorHandler {
   static handleError(error: unknown): ApiError {
     if (error instanceof AxiosError) {
       const status = error.response?.status;
-      // Backend may return error in 'message' or 'error' field
-      const message = error.response?.data?.message || error.response?.data?.error || error.message;
-      const details = error.response?.data?.details || {};
-      const errorType = error.response?.data?.error_type;
+      const payload: unknown = error.response?.data;
+
+      // Backend error envelopes vary (message, error object, detail, ...).
+      // Always collapse them to a string: rendering the nested
+      // `{ code, details, message }` object throws React error #31.
+      const message = extractErrorMessage(payload) || error.message;
+      const details = extractErrorDetails(payload) ?? {};
+      const code = extractErrorCode(payload);
+      const errorType = payload && typeof payload === 'object'
+        ? ((payload as Record<string, unknown>).error_type as string | undefined)
+        : undefined;
 
       // Handle specific status codes with enhanced login error handling
       switch (status) {
@@ -18,6 +31,7 @@ export class ApiErrorHandler {
             status,
             error_type: errorType || 'validation_error',
             details,
+            ...(code ? { code } : {}),
           };
         case 401:
           // Enhanced handling for authentication errors
@@ -27,6 +41,7 @@ export class ApiErrorHandler {
               status,
               error_type: 'authentication_error',
               details,
+              ...(code ? { code } : {}),
             };
           }
           return {
@@ -34,6 +49,7 @@ export class ApiErrorHandler {
             status,
             error_type: 'authentication_error',
             details,
+            ...(code ? { code } : {}),
           };
         case 403:
           return {
@@ -43,12 +59,14 @@ export class ApiErrorHandler {
             status,
             error_type: errorType || 'authorization_error',
             details,
+            ...(code ? { code } : {}),
           };
         case 404:
           return {
             message: 'Resource not found.',
             status,
             details,
+            ...(code ? { code } : {}),
           };
         case 409:
           return {
@@ -56,39 +74,43 @@ export class ApiErrorHandler {
             status,
             error_type: 'validation_error',
             details,
+            ...(code ? { code } : {}),
           };
         case 422:
           return {
-            message: 'Validation error. Please check your input.',
+            message: message || 'Validation error. Please check your input.',
             status,
             error_type: 'validation_error',
             details,
+            ...(code ? { code } : {}),
           };
         case 500:
           return {
-            message: 'Internal server error. Please try again later.',
+            message: message || 'Internal server error. Please try again later.',
             status,
             error_type: 'server_error',
             details,
+            ...(code ? { code } : {}),
           };
         default:
           return {
             message: message || 'An unexpected error occurred.',
             status,
             details,
+            ...(code ? { code } : {}),
           };
       }
     }
 
     if (error instanceof Error) {
       return {
-        message: error.message,
+        message: errorMessage(error, 'An unexpected error occurred.'),
         details: { originalError: error },
       };
     }
 
     return {
-      message: 'An unknown error occurred.',
+      message: extractErrorMessage(error) || 'An unknown error occurred.',
       details: { originalError: error },
     };
   }
@@ -97,30 +119,34 @@ export class ApiErrorHandler {
    * Get user-friendly error message for login-specific errors
    */
   static getLoginErrorMessage(error: ApiError): string {
-    if (error.error_type === 'validation_error' && error.details) {
-      if (error.details.identifier_missing && error.details.password_missing) {
+    const details = (error.details && typeof error.details === 'object'
+      ? error.details
+      : {}) as Record<string, unknown>;
+
+    if (error.error_type === 'validation_error') {
+      if (details.identifier_missing && details.password_missing) {
         return 'Please enter your email/username and password.';
       }
-      if (error.details.identifier_missing) {
+      if (details.identifier_missing) {
         return 'Please enter your email or username.';
       }
-      if (error.details.password_missing) {
+      if (details.password_missing) {
         return 'Please enter your password.';
       }
-      if (error.details.invalid_email_format) {
+      if (details.invalid_email_format) {
         return 'Please enter a valid email address.';
       }
     }
-    
-    if (error.error_type === 'authentication_error' && error.details) {
-      if (error.details.user_not_found) {
+
+    if (error.error_type === 'authentication_error') {
+      if (details.user_not_found) {
         return 'No account found with this email or username. Please check your credentials or create a new account.';
       }
-      if (error.details.invalid_password) {
+      if (details.invalid_password) {
         return 'Incorrect password. Please try again or reset your password.';
       }
     }
-    
+
     return error.message || 'Login failed. Please try again.';
   }
 
