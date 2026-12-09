@@ -1,11 +1,7 @@
-'use client';
+import NotificationsPageClient from './NotificationsPageClient';
 
-import NotificationCenter from '@/components/notifications/NotificationCenter';
+export const dynamic = 'force-dynamic';
 
-export default function StudentNotificationsPage() {
-  return (
-    <div className="p-4 sm:p-6 lg:p-8">
-      <NotificationCenter basePath="/student" />
-    </div>
-  );
+export default function Page() {
+  return <NotificationsPageClient />;
 }

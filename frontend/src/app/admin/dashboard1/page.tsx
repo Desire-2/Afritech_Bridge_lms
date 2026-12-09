@@ -1,10 +1,7 @@
-'use client'
-import StatsGrid from '@/components/admin/StatsGrid'
+import Dashboard1PageClient from './Dashboard1PageClient';
 
-export default function AdminDashboard() {
-  return (
-    <div className="p-6">
-      <StatsGrid />
-    </div>
-  )
+export const dynamic = 'force-dynamic';
+
+export default function Page() {
+  return <Dashboard1PageClient />;
 }

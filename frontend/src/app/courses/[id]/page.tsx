@@ -1,3 +1,5 @@
+export const dynamic = 'force-dynamic';
+
 import type { Metadata } from 'next';
 import CourseDetailClient from './CourseDetailClient';
 import type { CourseDetailData } from './CourseDetailClient';

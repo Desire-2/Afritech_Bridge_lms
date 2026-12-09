@@ -1,8 +1,7 @@
-'use client';
+import SettingsPageClient from './SettingsPageClient';
 
-import React from 'react';
-import EnhancedSettingsPanel from '@/components/admin/EnhancedSettingsPanel';
+export const dynamic = 'force-dynamic';
 
-export default function SettingsPage() {
-  return <EnhancedSettingsPanel />;
+export default function Page() {
+  return <SettingsPageClient />;
 }

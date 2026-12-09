@@ -1,14 +1,7 @@
-"use client";
+import DashboardPageClient from './DashboardPageClient';
 
-import React from 'react';
-import AdminDashboard from '@/components/admin/AdminDashboard';
+export const dynamic = 'force-dynamic';
 
-const AdminDashboardPage = () => {
-  return (
-    <>
-      <AdminDashboard />
-    </>
-  );
-};
-
-export default AdminDashboardPage;
+export default function Page() {
+  return <DashboardPageClient />;
+}
