@@ -15,6 +15,9 @@ const FALLBACK_RATES: Record<string, Record<string, number>> = {
   TZS: { TZS: 1, USD: 0.00037, EUR: 0.000341, GBP: 0.000293, RWF: 0.515, KES: 0.0478, UGX: 1.37 },
 };
 
+// Resolve rates on demand; do not call the external rates API at build time.
+export const dynamic = 'force-dynamic';
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const base = (searchParams.get('base') || 'USD').toUpperCase();
@@ -26,6 +29,7 @@ export async function GET(req: NextRequest) {
     const res = await fetch(url, {
       headers: { apikey: API_KEY },
       next: { revalidate: 3600 }, // Next.js cache: 1 hour
+      signal: AbortSignal.timeout(5000),
     });
 
     if (res.ok) {

@@ -1,6 +1,10 @@
 import type { MetadataRoute } from 'next';
 import { SITE_URL, fetchPublicCourses, safeDate } from '@/utils/seo';
 
+// Generate the sitemap per request instead of during the build, so a cold
+// backend can never time out static generation.
+export const dynamic = 'force-dynamic';
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const entries: MetadataRoute.Sitemap = [
     { url: SITE_URL, changeFrequency: 'weekly', priority: 1 },

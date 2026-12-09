@@ -8,7 +8,12 @@ export const SITE_NAME = 'AfriTech Bridge';
 
 const API_URL = (
   process.env.NEXT_PUBLIC_API_URL || process.env.API_URL || ''
-).replace(/\/$/, '');
+).replace(/\/$/, '')
+
+// Never let an unreachable/slow backend hold a server render or the build
+// open. These helpers are called from metadata/sitemap generation, where a
+// hung fetch previously contributed to prerender timeouts.
+const SEO_FETCH_TIMEOUT_MS = 5000;
 
 /** Origin of the backend (API_URL minus the /api/v1 suffix) for asset paths. */
 const API_ORIGIN = API_URL.replace(/\/api\/v\d+$/, '');
@@ -30,7 +35,10 @@ export interface PublicCourse {
 export async function fetchPublicCourse(id: string): Promise<PublicCourse | null> {
   if (!API_URL || !id || !/^\d+$/.test(id)) return null;
   try {
-    const res = await fetch(`${API_URL}/courses/${id}`, { next: { revalidate: 300 } });
+    const res = await fetch(`${API_URL}/courses/${id}`, {
+      next: { revalidate: 300 },
+      signal: AbortSignal.timeout(SEO_FETCH_TIMEOUT_MS),
+    });
     if (!res.ok) return null;
     const data = (await res.json()) as PublicCourse | null;
     return data && typeof data === 'object' && data.id ? data : null;
@@ -43,7 +51,10 @@ export async function fetchPublicCourse(id: string): Promise<PublicCourse | null
 export async function fetchPublicCourses(): Promise<PublicCourse[]> {
   if (!API_URL) return [];
   try {
-    const res = await fetch(`${API_URL}/courses`, { next: { revalidate: 3600 } });
+    const res = await fetch(`${API_URL}/courses`, {
+      next: { revalidate: 3600 },
+      signal: AbortSignal.timeout(SEO_FETCH_TIMEOUT_MS),
+    });
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data) ? (data as PublicCourse[]) : [];

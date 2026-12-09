@@ -1,8 +1,12 @@
-import { API_BASE_URL } from '@/lib/api-base';
 import type { Metadata } from 'next'
 import { Geist, Geist_Mono } from 'next/font/google'
 import './globals.css'
 import ClientLayout from '@/components/layout/ClientLayout'
+
+// Never statically prerender app routes (including the special /_not-found
+// route) at build time. Vercel's build workers were hitting the 60s prerender
+// timeout on this auth-heavy app, so every route renders on demand instead.
+export const dynamic = 'force-dynamic';
 
 const geistSans = Geist({
   variable: '--font-geist-sans',
@@ -15,35 +19,6 @@ const geistMono = Geist_Mono({
 })
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://study.afritechbridge.online').replace(/\/$/, '')
-
-const API_URL = (API_BASE_URL || 'http://localhost:5001/api/v1').replace(/\/$/, '')
-
-/**
- * Server-side maintenance probe for the root layout.
- *
- * The client-side MaintenanceModeWrapper used to start in its
- * "checking" state, which meant SSR produced an empty spinner shell
- * for every route (no content, no JSON-LD in the initial HTML).
- * Knowing the flag during the server render lets us ship the real
- * page body to crawlers on the first paint while keeping the
- * client-side check as the authority for live transitions.
- * Fails open: if the probe fails, render content.
- */
-async function checkMaintenance(): Promise<boolean> {
-  try {
-    const res = await fetch(`${API_URL}/maintenance/status`, {
-      // Cache longer: this probe runs on server renders and should never make a
-      // page wait on a cold/slow backend for every navigation.
-      next: { revalidate: 120 },
-      signal: AbortSignal.timeout(5000),
-    })
-    if (!res.ok) return false
-    const data = (await res.json()) as { maintenance_mode?: boolean }
-    return Boolean(data?.maintenance_mode)
-  } catch {
-    return false
-  }
-}
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -88,12 +63,11 @@ export const metadata: Metadata = {
   },
 }
 
-export default async function RootLayout({
+export default function RootLayout({
   children
 }: {
   children: React.ReactNode
 }) {
-  const maintenanceOn = await checkMaintenance()
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
       <head>
@@ -112,7 +86,12 @@ export default async function RootLayout({
         />
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`} suppressHydrationWarning>
-        <ClientLayout maintenanceOn={maintenanceOn}>
+        {/*
+          Maintenance is checked by MaintenanceModeWrapper on the client.
+          Keeping the root layout free of backend fetches means a cold or
+          unreachable API can never block SSR, page HTML, or the build.
+        */}
+        <ClientLayout maintenanceOn={false}>
           {children}
         </ClientLayout>
       </body>
