@@ -28,16 +28,16 @@ from ..responses import ok
 
 def _access_delta() -> timedelta:
     try:
-        return timedelta(hours=int(os.getenv("JWT_ACCESS_TOKEN_EXPIRES_HOURS", "1")))
+        return timedelta(hours=int(os.getenv("JWT_ACCESS_TOKEN_EXPIRES_HOURS", "12")))
     except ValueError:
-        return timedelta(hours=1)
+        return timedelta(hours=12)
 
 
 def _refresh_delta() -> timedelta:
     try:
-        return timedelta(days=int(os.getenv("JWT_REFRESH_TOKEN_EXPIRES_DAYS", "30")))
+        return timedelta(days=int(os.getenv("JWT_REFRESH_TOKEN_EXPIRES_DAYS", "90")))
     except ValueError:
-        return timedelta(days=30)
+        return timedelta(days=90)
 
 
 def _client_secret_from_request(body) -> str:

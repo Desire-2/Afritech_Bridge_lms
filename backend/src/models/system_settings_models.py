@@ -416,13 +416,13 @@ def initialize_default_settings():
         },
         {
             'key': 'session_timeout',
-            'value': '30',
+            'value': '480',
             'data_type': 'integer',
             'category': 'user',
             'description': 'User session timeout in minutes',
             'is_public': False,
             'is_editable': True,
-            'default_value': '30'
+            'default_value': '480'
         },
         {
             'key': 'enable_oauth',

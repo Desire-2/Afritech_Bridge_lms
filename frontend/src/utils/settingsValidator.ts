@@ -479,7 +479,7 @@ export class SettingsSecurityValidator {
       warnings.push("High maximum login attempts may allow brute force attacks");
     }
 
-    if ((settings.session_timeout || 30) > 1440) { // 24 hours
+    if ((settings.session_timeout || 480) > 1440) { // 24 hours
       warnings.push("Long session timeout may increase security risk");
     }
 

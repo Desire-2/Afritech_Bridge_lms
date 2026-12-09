@@ -8,10 +8,11 @@ import { ApiErrorHandler } from '@/lib/error-handler';
 import { User, LoginRequest, RegisterRequest, AuthResponse } from '@/types/api';
 
 // Idle timeout advertised by the admin "Session Timeout (minutes)" setting.
-// The settings panel publishes the saved value to localStorage; we fall back
-// to the same 30 minute default the backend uses.
+// The settings panel publishes the saved value to localStorage; if it has not
+// been configured we fall back to 8 hours so a normal working day does not end
+// in a surprise logout (especially on flaky mobile connections).
 const SESSION_TIMEOUT_STORAGE_KEY = 'session_timeout_minutes';
-const DEFAULT_SESSION_TIMEOUT_MINUTES = 30;
+const DEFAULT_SESSION_TIMEOUT_MINUTES = 8 * 60;
 
 const getIdleTimeoutMs = (): number => {
   if (typeof window === 'undefined') return DEFAULT_SESSION_TIMEOUT_MINUTES * 60_000;
@@ -259,9 +260,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               console.log('✅ User profile updated:', { id: userData.id, email: userData.email });
             } catch (error: any) {
               console.error('❌ Failed to fetch user profile:', error);
-              
-              // Only clear auth state if it's a 401 (unauthorized) error
-              if (error.response?.status === 401) {
+
+              // Only clear auth state if the server explicitly rejected the
+              // session. Network problems keep the cached session alive.
+              const status = error?.status ?? error?.response?.status;
+              if (status === 401 || status === 403) {
                 console.log('❌ Token invalid (401), clearing auth data');
                 localStorage.removeItem('token');
                 localStorage.removeItem('refreshToken');

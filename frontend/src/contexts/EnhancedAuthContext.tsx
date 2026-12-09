@@ -73,10 +73,10 @@ const INITIAL_SESSION_STATE: SessionState = {
 };
 
 // Idle timeout advertised by the admin "Session Timeout (minutes)" setting.
-// The settings panel writes the saved value to localStorage; we fall back to
-// the same 30 minute default the backend uses.
+// The settings panel writes the saved value to localStorage; if unset we fall
+// back to 8 hours so a normal working day does not end in a surprise logout.
 const SESSION_TIMEOUT_STORAGE_KEY = 'session_timeout_minutes';
-const DEFAULT_SESSION_TIMEOUT_MINUTES = 30;
+const DEFAULT_SESSION_TIMEOUT_MINUTES = 8 * 60;
 
 const getIdleTimeoutMs = (): number => {
   if (typeof window === 'undefined') return DEFAULT_SESSION_TIMEOUT_MINUTES * 60_000;

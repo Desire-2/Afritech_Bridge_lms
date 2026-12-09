@@ -1,6 +1,8 @@
-import apiClient from '@/lib/api-client';
+import apiClient, {
+  AUTH_REQUEST_TIMEOUT_MS,
+  withTransientRetry,
+} from '@/lib/api-client';
 import { ApiErrorHandler } from '@/lib/error-handler';
-import { AxiosError } from 'axios';
 import {
   LoginRequest,
   RegisterRequest,
@@ -15,17 +17,28 @@ export class AuthService {
 
   static async login(credentials: LoginRequest): Promise<AuthResponse> {
     try {
-      const response = await apiClient.post(`${this.BASE_PATH}/login`, credentials);
-      return response.data;
+      // Retry once on a dropped connection or a sleeping backend. Login is
+      // safe to repeat and this is what lets users on slow/unstable links get
+      // in instead of staring at "Unable to connect".
+      return await withTransientRetry(
+        async () => {
+          const response = await apiClient.post(`${this.BASE_PATH}/login`, credentials, {
+            timeout: AUTH_REQUEST_TIMEOUT_MS,
+          });
+          return response.data;
+        },
+        { attempts: 2 }
+      );
     } catch (error) {
-      const processedError = ApiErrorHandler.handleError(error);
-      throw processedError;
+      throw ApiErrorHandler.handleError(error);
     }
   }
 
   static async register(userData: RegisterRequest): Promise<AuthResponse> {
     try {
-      const response = await apiClient.post(`${this.BASE_PATH}/register`, userData);
+      const response = await apiClient.post(`${this.BASE_PATH}/register`, userData, {
+        timeout: AUTH_REQUEST_TIMEOUT_MS,
+      });
       return response.data;
     } catch (error) {
       throw ApiErrorHandler.handleError(error);
@@ -34,7 +47,7 @@ export class AuthService {
 
   static async logout(): Promise<void> {
     try {
-      await apiClient.post(`${this.BASE_PATH}/logout`);
+      await apiClient.post(`${this.BASE_PATH}/logout`, undefined, { timeout: 15_000 });
     } catch (error) {
       throw ApiErrorHandler.handleError(error);
     }
@@ -46,11 +59,12 @@ export class AuthService {
       if (!refreshToken) {
         throw new Error('No refresh token available');
       }
-      
+
       const response = await apiClient.post(`${this.BASE_PATH}/refresh`, {}, {
         headers: {
           Authorization: `Bearer ${refreshToken}`,
         },
+        timeout: 30_000,
       });
       return response.data;
     } catch (error) {
@@ -60,7 +74,9 @@ export class AuthService {
 
   static async requestPasswordReset(data: PasswordResetRequest): Promise<{ message: string }> {
     try {
-      const response = await apiClient.post(`${this.BASE_PATH}/request-password-reset`, data);
+      const response = await apiClient.post(`${this.BASE_PATH}/request-password-reset`, data, {
+        timeout: AUTH_REQUEST_TIMEOUT_MS,
+      });
       return response.data;
     } catch (error) {
       throw ApiErrorHandler.handleError(error);
@@ -69,7 +85,9 @@ export class AuthService {
 
   static async confirmPasswordReset(data: PasswordResetConfirm): Promise<{ message: string }> {
     try {
-      const response = await apiClient.post(`${this.BASE_PATH}/reset-password`, data);
+      const response = await apiClient.post(`${this.BASE_PATH}/reset-password`, data, {
+        timeout: AUTH_REQUEST_TIMEOUT_MS,
+      });
       return response.data;
     } catch (error) {
       throw ApiErrorHandler.handleError(error);
@@ -78,8 +96,12 @@ export class AuthService {
 
   static async getCurrentUser(): Promise<User> {
     try {
-      const response = await apiClient.get('/users/me');
-      return response.data;
+      // Also retried once: session restore happens on page load, when a phone
+      // is most likely to be transitioning between networks.
+      return await withTransientRetry(async () => {
+        const response = await apiClient.get('/users/me');
+        return response.data;
+      });
     } catch (error) {
       throw ApiErrorHandler.handleError(error);
     }

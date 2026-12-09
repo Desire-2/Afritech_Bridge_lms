@@ -13,6 +13,25 @@ export class ApiErrorHandler {
       const status = error.response?.status;
       const payload: unknown = error.response?.data;
 
+      // No response at all: offline, DNS failure, CORS rejection, or timeout.
+      // Surface a dedicated code so the UI can distinguish "your internet is
+      // down" from "the server rejected your credentials".
+      if (status === undefined) {
+        const timedOut =
+          error.code === 'ECONNABORTED' ||
+          error.code === 'ETIMEDOUT' ||
+          /timeout/i.test(error.message || '');
+        return {
+          message: timedOut
+            ? 'The server took too long to respond. Your connection may be slow - please try again.'
+            : 'Unable to reach the server. Please check your internet connection and try again.',
+          status: 0,
+          error_type: 'network_error',
+          code: timedOut ? 'TIMEOUT' : 'NETWORK_ERROR',
+          details: {},
+        };
+      }
+
       // Backend error envelopes vary (message, error object, detail, ...).
       // Always collapse them to a string: rendering the nested
       // `{ code, details, message }` object throws React error #31.
@@ -89,6 +108,21 @@ export class ApiErrorHandler {
             message: message || 'Internal server error. Please try again later.',
             status,
             error_type: 'server_error',
+            details,
+            ...(code ? { code } : {}),
+          };
+        case 502:
+        case 503:
+        case 504:
+          return {
+            // Gateway/timeout errors usually arrive as HTML or a generic
+            // proxy message, so prefer a clear, actionable string.
+            message:
+              message && !/request failed with status code/i.test(message)
+                ? message
+                : 'The server is temporarily unavailable. Please try again in a few moments.',
+            status,
+            error_type: 'server_unavailable',
             details,
             ...(code ? { code } : {}),
           };

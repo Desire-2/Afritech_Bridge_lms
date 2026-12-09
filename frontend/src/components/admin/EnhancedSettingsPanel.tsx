@@ -137,7 +137,7 @@ const EnhancedSettingsPanel: React.FC = () => {
       enable_user_registration: true,
       require_email_verification: true,
       max_login_attempts: 5,
-      session_timeout: 30,
+      session_timeout: 480,
       enable_oauth: false,
     },
     security: {
@@ -290,7 +290,7 @@ const EnhancedSettingsPanel: React.FC = () => {
         enable_user_registration: backendSettings.user?.enable_user_registration || true,
         require_email_verification: backendSettings.user?.require_email_verification || true,
         max_login_attempts: backendSettings.user?.max_login_attempts || 5,
-        session_timeout: backendSettings.user?.session_timeout || 30,
+        session_timeout: backendSettings.user?.session_timeout || 480,
         enable_oauth: backendSettings.user?.enable_oauth || false,
       },
       security: {
@@ -1400,7 +1400,7 @@ const UserSettingsTab: React.FC<{
             min="5"
             max="1440"
             value={settings.user.session_timeout}
-            onChange={(e) => handleInputChange('user', 'session_timeout', parseInt(e.target.value) || 30)}
+            onChange={(e) => handleInputChange('user', 'session_timeout', parseInt(e.target.value) || 480)}
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           />
           <p className="text-sm text-gray-600 mt-1">Automatic logout after inactivity</p>

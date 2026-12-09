@@ -1,6 +1,15 @@
 import axios from 'axios';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1';
+// Normalize the base URL so a trailing slash in the environment variable does
+// not create double-slash paths (`//auth/login`) that some proxies reject.
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v1'
+).replace(/\/+$/, '');
+
+// Login and session restore are the first requests a user makes and often hit
+// a sleeping backend (Render free instances can take ~60s to wake). Give them
+// a generous budget so a slow connection is not mistaken for a failed login.
+export const AUTH_REQUEST_TIMEOUT_MS = 90_000;
 
 // Create axios instance with default configuration
 const apiClient = axios.create({
@@ -11,6 +20,50 @@ const apiClient = axios.create({
     'Content-Type': 'application/json',
   },
 });
+
+/**
+ * A request that never reached the server, or a gateway that is still starting
+ * up. These are safe to retry: on a weak network the first attempt may fail
+ * before the server even sees it.
+ */
+export function isTransientNetworkError(error: unknown): boolean {
+  if (!axios.isAxiosError(error)) return false;
+  const status = error.response?.status;
+  if (status === undefined) return true; // offline / DNS / CORS / timeout
+  return status === 502 || status === 503 || status === 504;
+}
+
+/**
+ * Retry an idempotent-ish operation (such as login) after a transient network
+ * failure. Non-transient errors (401, 422, ...) are re-thrown immediately so
+ * users still get fast, accurate feedback.
+ */
+export async function withTransientRetry<T>(
+  operation: () => Promise<T>,
+  options: { attempts?: number; delayMs?: number } = {}
+): Promise<T> {
+  const attempts = Math.max(1, options.attempts ?? 2);
+  const baseDelay = Math.max(0, options.delayMs ?? 1200);
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+      const canRetry = attempt < attempts - 1 && isTransientNetworkError(error);
+      if (!canRetry) throw error;
+
+      const delay = Math.min(8000, baseDelay * 2 ** attempt);
+      console.warn(
+        `Transient network error (attempt ${attempt + 1}/${attempts}); retrying in ${delay}ms`
+      );
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+
+  throw lastError;
+}
 
 /**
  * One refresh at a time.
@@ -37,7 +90,7 @@ function requestTokenRefresh(): Promise<string | null> {
           headers: { Authorization: `Bearer ${refreshToken}` },
           // Allow a little more time on mobile/slow links. The old 3 second
           // timeout treated a sluggish connection as an invalid session.
-          timeout: 20000,
+          timeout: 30000,
           withCredentials: true,
         }
       );

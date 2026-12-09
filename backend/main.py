@@ -390,8 +390,8 @@ else:
     logger.warning("📧 Email sending will be disabled - check your .env file")
     logger.warning("   Add BREVO_API_KEY for best performance, or MAIL_USERNAME/MAIL_PASSWORD for SMTP fallback")
 
-app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=int(os.getenv('JWT_ACCESS_TOKEN_EXPIRES_HOURS', 1)))
-app.config['JWT_REFRESH_TOKEN_EXPIRES'] = timedelta(days=int(os.getenv('JWT_REFRESH_TOKEN_EXPIRES_DAYS', 30)))
+app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=int(os.getenv('JWT_ACCESS_TOKEN_EXPIRES_HOURS', 12)))
+app.config['JWT_REFRESH_TOKEN_EXPIRES'] = timedelta(days=int(os.getenv('JWT_REFRESH_TOKEN_EXPIRES_DAYS', 90)))
 app.config["JWT_TOKEN_LOCATION"] = ["headers"]
 app.config["JWT_BLOCKLIST_ENABLED"] = True
 app.config["JWT_BLOCKLIST_TOKEN_CHECKS"] = ["access", "refresh"]
@@ -1021,6 +1021,21 @@ def serve(path):
 # =====================
 # DATABASE HEALTH MONITORING ENDPOINTS
 # =====================
+
+@app.route('/api/v1/health', methods=['GET'])
+def liveness_check():
+    """Lightweight liveness probe, safe to call from the login page.
+
+    The frontend pings this once when the login form loads so that a sleeping
+    host (e.g. a free-tier instance) starts booting while the user types their
+    credentials, instead of the first login request paying the full cold-start
+    penalty.
+    """
+    return jsonify({
+        "status": "ok",
+        "service": "afritech-bridge-lms",
+    }), 200
+
 
 @app.route('/api/v1/health/db', methods=['GET'])
 def health_check():

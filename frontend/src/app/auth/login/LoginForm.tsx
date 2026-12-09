@@ -7,6 +7,7 @@ import Image from 'next/image';
 import { useAuth } from '@/contexts/AuthContext';
 import { useIsClient, ClientOnly } from '@/lib/hydration-helper';
 import { ApiErrorHandler } from '@/lib/error-handler';
+import { API_BASE_URL } from '@/lib/api-client';
 import { resolvePostLoginPath, safeInternalPath } from '@/lib/role-access';
 import { ChangePasswordModal } from '@/components/auth/ChangePasswordModal';
 
@@ -78,6 +79,33 @@ export default function LoginForm() {
       }
     }
   }, [isClient, isLoading, isAuthenticated, user, initialAuthCheckComplete]);
+
+  // Wake a sleeping backend while the user types. Free-tier hosts often shut
+  // down when idle; pinging the lightweight health endpoint on mount means the
+  // instance is booting before the login request is submitted, which removes
+  // most "unable to connect" failures without asking the user to retry.
+  useEffect(() => {
+    if (!isClient || isAuthenticated || forceLogin) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25_000);
+
+    fetch(`${API_BASE_URL}/health`, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .catch(() => {
+        // Best effort only - the login request itself handles real failures.
+      })
+      .finally(() => clearTimeout(timer));
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isClient, isAuthenticated, forceLogin]);
 
   // Validation functions with proper client-side checks
   const validateIdentifier = (value: string): string | undefined => {
@@ -224,31 +252,53 @@ export default function LoginForm() {
       
     } catch (err: any) {
       console.error('Login submission error:', err);
-      
+
       // Use the error handler to get user-friendly messages
       let errorMessage = 'Login failed. Please try again.';
-      
-      if (err.error_type === 'account_deactivated' || err.details?.account_deactivated) {
+
+      const isOffline =
+        typeof navigator !== 'undefined' && navigator.onLine === false;
+      const isNetworkError =
+        err?.error_type === 'network_error' ||
+        err?.code === 'NETWORK_ERROR' ||
+        err?.code === 'TIMEOUT' ||
+        err?.status === 0 ||
+        (!err?.status && !err?.response);
+
+      if (isNetworkError) {
+        // Distinguish the three real-world causes instead of always blaming
+        // the user's Wi-Fi: offline device, slow/timed-out connection, or a
+        // backend that could not be reached.
+        if (isOffline) {
+          errorMessage =
+            'You appear to be offline. Check your internet connection and try again - your details are kept.';
+        } else if (err?.code === 'TIMEOUT') {
+          errorMessage =
+            'The server took too long to respond. Your connection may be slow, please try again.';
+        } else {
+          errorMessage =
+            'Unable to connect to the server. Please check your internet connection and try again.';
+        }
+      } else if (err?.error_type === 'account_deactivated' || err?.details?.account_deactivated) {
         // Account was deactivated (e.g. auto-deleted for prolonged inactivity)
         errorMessage = err.message || 'This account has been deactivated. Please contact support to reactivate it.';
-      } else if (err.error_type === 'authentication_error' || err.status === 401) {
+      } else if (err?.error_type === 'authentication_error' || err?.status === 401) {
         // Handle authentication-specific errors
         errorMessage = ApiErrorHandler.getLoginErrorMessage(err);
-      } else if (err.error_type === 'validation_error' || err.status === 400 || err.status === 422) {
+      } else if (err?.error_type === 'validation_error' || err?.status === 400 || err?.status === 422) {
         // Handle validation errors
         errorMessage = ApiErrorHandler.getLoginErrorMessage(err);
-      } else if (err.status === 500) {
-        errorMessage = 'Server error. Please try again later or contact support if the problem persists.';
-      } else if (err.status === 503) {
+      } else if (err?.error_type === 'server_unavailable' || err?.status === 503 || err?.status === 504) {
         errorMessage = 'Service temporarily unavailable. Please try again in a few moments.';
-      } else if (!err.status && !err.response) {
-        // Network error
-        errorMessage = 'Unable to connect to the server. Please check your internet connection.';
+      } else if (err?.status === 502) {
+        errorMessage = 'We could not reach the service. Please try again in a few moments.';
+      } else if (err?.status === 500) {
+        errorMessage = 'Server error. Please try again later or contact support if the problem persists.';
       } else {
         // Use the error message from the API or error handler
-        errorMessage = err.message || errorMessage;
+        errorMessage = err?.message || errorMessage;
       }
-      
+
       setError(errorMessage);
     } finally {
       setIsSubmitting(false);
@@ -439,10 +489,11 @@ export default function LoginForm() {
                 
                 {(error.toLowerCase().includes('connection') || 
                   error.toLowerCase().includes('network') ||
+                  error.toLowerCase().includes('offline') ||
                   error.toLowerCase().includes('connect to the server')) && (
                   <div className="mt-2 p-2 bg-red-500/5 rounded border border-red-500/10">
                     <p className="text-red-400/70 text-xs">
-                      🌐 Please check your internet connection and try again
+                      🌐 Your details are kept. On a slow or unstable network, wait a moment and press “Sign In” again - it will retry automatically.
                     </p>
                   </div>
                 )}

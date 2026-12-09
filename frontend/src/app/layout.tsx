@@ -31,8 +31,10 @@ const API_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api/v
 async function checkMaintenance(): Promise<boolean> {
   try {
     const res = await fetch(`${API_URL}/maintenance/status`, {
-      next: { revalidate: 60 },
-      signal: AbortSignal.timeout(15000),
+      // Cache longer: this probe runs on server renders and should never make a
+      // page wait on a cold/slow backend for every navigation.
+      next: { revalidate: 120 },
+      signal: AbortSignal.timeout(5000),
     })
     if (!res.ok) return false
     const data = (await res.json()) as { maintenance_mode?: boolean }

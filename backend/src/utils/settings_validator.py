@@ -532,7 +532,7 @@ class SettingsSecurityValidator:
         if settings.get('max_login_attempts', 5) > 10:
             warnings.append("High maximum login attempts may allow brute force attacks")
         
-        if settings.get('session_timeout', 30) > 1440:  # 24 hours
+        if settings.get('session_timeout', 480) > 1440:  # 24 hours
             warnings.append("Long session timeout may increase security risk")
         
         if not settings.get('require_email_verification', True):
