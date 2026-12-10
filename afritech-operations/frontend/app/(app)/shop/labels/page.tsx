@@ -65,7 +65,10 @@ function labelSvg(row: Printable) {
 export default function BarcodeLabelsPage() {
   const { user } = useAuth();
   const canView = can(user, P.shopProductsView) || can(user, P.shopInventoryView);
-  const canEdit = can(user, P.shopProductsEdit) || can(user, P.shopProductsCreate);
+  // The API only mints missing codes for products.edit; products.create is
+  // not enough, so a create-only user must still be able to print existing
+  // codes without the whole request failing with 403.
+  const canGenerate = can(user, P.shopProductsEdit);
 
   const [q, setQ] = useState('');
   const [order, setOrder] = useState<'created' | 'name'>('created');
@@ -149,6 +152,7 @@ export default function BarcodeLabelsPage() {
   const estimatedLabels = chosenWithCode.reduce((sum, row) => sum + effectiveCopies(row), 0);
   const overLimit = estimatedLabels > MAX_LABELS;
   const hasOverrides = Object.keys(customCopies).length > 0;
+  const nothingToPrint = chosenWithCode.length > 0 && estimatedLabels === 0;
 
   /** Counts, selection or quantity changes make an already built sheet stale. */
   function invalidatePreview() {
@@ -241,9 +245,19 @@ export default function BarcodeLabelsPage() {
       });
       const res: any = await api('/api/shop/barcode-labels', {
         method: 'POST',
-        body: { items, mode, generate_missing: canEdit },
+        body: { items, mode, generate_missing: canGenerate },
       });
-      setLabels(res.labels || []);
+      const nextLabels = res.labels || [];
+      if (!nextLabels.length) {
+        setError(
+          mode === 'unit'
+            ? 'No labels to print. The selected variations have no units on hand — set a Labels count for the rows you want to print, or switch the default quantity.'
+            : 'No labels to print. Set a Labels count above 0 for at least one selected variation.',
+        );
+        setLabels(null);
+        return;
+      }
+      setLabels(nextLabels);
     } catch (err: any) {
       if (err?.data?.code === 'barcode_missing') setMissing(err.data.missing || []);
       setError(err.message || 'The labels could not be prepared.');
@@ -559,10 +573,17 @@ export default function BarcodeLabelsPage() {
                 Internal codes print as Code 128. Manufacturer EAN-13/UPC-A labels keep their
                 original retail symbology. Nothing is regenerated on a reprint.
               </div>
+              {nothingToPrint && (
+                <div className="alert alert-warning py-2 small mb-2" role="alert">
+                  {mode === 'unit'
+                    ? 'These selected variations have no units on hand. Set a Labels count for any row you still want to print, or switch the default quantity.'
+                    : 'Set a Labels count above 0 for at least one selected variation.'}
+                </div>
+              )}
               <button
                 type="button"
                 className="btn btn-primary w-100"
-                disabled={!chosen.length || busy || overLimit}
+                disabled={!chosen.length || busy || overLimit || nothingToPrint}
                 onClick={preview}
               >
                 {busy
@@ -576,7 +597,7 @@ export default function BarcodeLabelsPage() {
         </div>
       </div>
 
-      {labels && (
+      {labels && labels.length > 0 && (
         <div className="mt-4">
           <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 no-print">
             <div>

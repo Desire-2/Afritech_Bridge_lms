@@ -350,6 +350,26 @@ class TestLabelApi:
         assert unit.status_code == 200, unit.get_data(as_text=True)
         assert unit.get_json()['label_count'] == 6
 
+    def test_unit_mode_with_no_stock_explains_why_nothing_prints(self, client, admin_hdr):
+        product, variants = _create_family(client, admin_hdr, 1)
+        item = {'product_id': product['id'], 'variant_id': variants[0]['id']}
+
+        empty_shelf = client.post(LABEL_URL, headers=admin_hdr, json={
+            'mode': 'unit', 'branch_id': _branch('HQ'), 'items': [item],
+        })
+        assert empty_shelf.status_code == 400, empty_shelf.get_data(as_text=True)
+        assert empty_shelf.get_json()['code'] == 'no_labels'
+
+        # An explicit row count still works without stock, which is the way to
+        # reprint a label for an item that is currently out of stock.
+        override = client.post(LABEL_URL, headers=admin_hdr, json={
+            'mode': 'unit', 'branch_id': _branch('HQ'),
+            'items': [{**item, 'copies': 2}],
+        })
+        assert override.status_code == 200, override.get_data(as_text=True)
+        assert override.get_json()['label_count'] == 2
+        assert override.get_json()['labels'][0]['copies'] == 2
+
     def test_per_row_copies_override_every_mode(self, client, admin_hdr):
         product, variants = _create_family(client, admin_hdr, 2)
         assert _intake(client, admin_hdr, product,

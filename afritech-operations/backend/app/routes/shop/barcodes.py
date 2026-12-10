@@ -287,6 +287,13 @@ def barcode_labels():
                 'code': 'barcode_missing',
                 'missing': missing,
             }), 409
+        if not rows:
+            db.session.rollback()
+            raise ShopBarcodeError(
+                'No labels to print. In "1 per unit on hand" mode, products with '
+                'no stock produce no labels — set a Labels count for the rows you '
+                'want to print, or switch the default quantity.',
+                400, 'no_labels')
         if generated:
             db.session.commit()
             audit('shop_barcode_labels_generated', 'shop_barcode_identifier',
@@ -309,7 +316,18 @@ def barcode_label_options():
     recently added sellable variation first; the default is name order.
     """
     from ...models import ShopInventoryBalance
-    branch_id = request.args.get('branch_id', type=int)
+    # Match the build endpoint: branch-scoped users see their own on-hand
+    # counts by default, so "1 per unit on hand" means the same thing in the
+    # picker and in the generated sheet. View-all users with no branch see the
+    # global total.
+    try:
+        branch = resolve_branch(request.args.get('branch_id', type=int), required=False)
+    except ShopStockError as error:
+        # A bad/forbidden branch scope must not silently widen to all stock.
+        if error.code in {'branch_forbidden', 'branch_not_found'}:
+            return json_error(error.message, error.status, error.code)
+        branch = None
+    branch_id = branch.id if branch else None
     order = (request.args.get('order') or 'name').strip().lower()
     q = ShopProduct.query.filter(ShopProduct.status == 'active')
     term = (request.args.get('q') or '').strip()
