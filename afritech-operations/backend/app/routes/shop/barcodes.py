@@ -196,11 +196,12 @@ def barcode_labels():
     The browser never invents a barcode: it sends product/variant ids, mode
     and copy counts, and the backend returns the canonical identifier for
     each sellable variation. ``mode=unit`` defaults to one label per unit
-    currently on hand, ``mode=variation`` to one per variation and
-    ``mode=custom`` to one. A per-entry ``copies`` value always wins, so the
-    label screen can mix quantities in a single sheet. Missing codes are only
-    generated when the caller also holds ``shop.products.edit`` and opted in
-    with ``generate_missing`` — a sales user cannot mint codes by printing.
+    currently on hand (catalogue-wide unless a ``branch_id`` is given),
+    ``mode=variation`` to one per variation and ``mode=custom`` to one. A
+    per-entry ``copies`` value always wins, so the label screen can mix
+    quantities in a single sheet. Missing codes are only generated when the
+    caller also holds ``shop.products.edit`` and opted in with
+    ``generate_missing`` — a sales user cannot mint codes by printing.
     """
     data = parse_json()
     entries = data.get('items') or []
@@ -219,12 +220,15 @@ def barcode_labels():
 
     branch = None
     if mode == 'unit':
-        try:
-            # A branch user labels their own shelf; a super admin without a
-            # pinned branch labels everything currently on hand.
-            branch = resolve_branch(data.get('branch_id'), required=False)
-        except ShopStockError as error:
-            return json_error(error.message, error.status, error.code)
+        raw_branch = data.get('branch_id')
+        if raw_branch not in (None, ''):
+            try:
+                # Only an explicit branch narrows the count. The label screen
+                # has no branch picker, so its default must match the global
+                # on-hand figure shown in the picker and the catalogue.
+                branch = resolve_branch(raw_branch)
+            except ShopStockError as error:
+                return json_error(error.message, error.status, error.code)
 
     try:
         rows = []
@@ -316,18 +320,16 @@ def barcode_label_options():
     recently added sellable variation first; the default is name order.
     """
     from ...models import ShopInventoryBalance
-    # Match the build endpoint: branch-scoped users see their own on-hand
-    # counts by default, so "1 per unit on hand" means the same thing in the
-    # picker and in the generated sheet. View-all users with no branch see the
-    # global total.
-    try:
-        branch = resolve_branch(request.args.get('branch_id', type=int), required=False)
-    except ShopStockError as error:
-        # A bad/forbidden branch scope must not silently widen to all stock.
-        if error.code in {'branch_forbidden', 'branch_not_found'}:
+    # Match the build endpoint: only an explicit branch narrows the count.
+    # The label screen has no branch picker, so its default "on hand" is the
+    # same catalogue-wide figure shown on the catalogue and POS product lists.
+    branch_id = None
+    raw_branch = request.args.get('branch_id', type=int)
+    if raw_branch:
+        try:
+            branch_id = resolve_branch(raw_branch).id
+        except ShopStockError as error:
             return json_error(error.message, error.status, error.code)
-        branch = None
-    branch_id = branch.id if branch else None
     order = (request.args.get('order') or 'name').strip().lower()
     q = ShopProduct.query.filter(ShopProduct.status == 'active')
     term = (request.args.get('q') or '').strip()

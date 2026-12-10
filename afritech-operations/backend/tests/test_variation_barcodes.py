@@ -350,6 +350,57 @@ class TestLabelApi:
         assert unit.status_code == 200, unit.get_data(as_text=True)
         assert unit.get_json()['label_count'] == 6
 
+    def test_unit_mode_without_a_branch_uses_total_stock(self, client, admin_hdr):
+        product, variants = _create_family(client, admin_hdr, 1)
+        assert _intake(client, admin_hdr, product,
+                       [(variants[0], 4)]).status_code == 201
+        item = {'product_id': product['id'], 'variant_id': variants[0]['id']}
+
+        # The label screen has no branch picker, so its default on-hand count
+        # and build must both use the catalogue-wide total.
+        options = client.get(LABEL_URL, headers=admin_hdr,
+                             query_string={'q': product['name']})
+        assert options.status_code == 200, options.get_data(as_text=True)
+        row = next(r for r in options.get_json()['items']
+                   if r['variant_id'] == variants[0]['id'])
+        assert row['on_hand'] == 4
+
+        built = client.post(LABEL_URL, headers=admin_hdr, json={
+            'mode': 'unit', 'items': [item],
+        })
+        assert built.status_code == 200, built.get_data(as_text=True)
+        assert built.get_json()['label_count'] == 4
+
+    def test_unit_mode_labels_stock_held_at_another_branch(self, client, admin_hdr):
+        product, variants = _create_family(client, admin_hdr, 1)
+        assert _intake(client, admin_hdr, product, [(variants[0], 4)],
+                       branch=_branch('KGL')).status_code == 201
+        item = {'product_id': product['id'], 'variant_id': variants[0]['id']}
+
+        # A branch-pinned operator whose own shelf is empty must still see the
+        # catalogue-wide total the label picker shows (stock may sit at another
+        # branch). This was the reported "selected product has in hand" bug.
+        attendant, _ = _shop_user(client, admin_hdr, 'shop_attendant')
+        options = client.get(LABEL_URL, headers=attendant,
+                             query_string={'q': product['name']})
+        assert options.status_code == 200, options.get_data(as_text=True)
+        row = next(r for r in options.get_json()['items']
+                   if r['variant_id'] == variants[0]['id'])
+        assert row['on_hand'] == 4
+
+        built = client.post(LABEL_URL, headers=attendant, json={
+            'mode': 'unit', 'items': [item],
+        })
+        assert built.status_code == 200, built.get_data(as_text=True)
+        assert built.get_json()['label_count'] == 4
+
+        # An explicitly requested branch still narrows the count.
+        hq_only = client.post(LABEL_URL, headers=admin_hdr, json={
+            'mode': 'unit', 'branch_id': _branch('HQ'), 'items': [item],
+        })
+        assert hq_only.status_code == 400, hq_only.get_data(as_text=True)
+        assert hq_only.get_json()['code'] == 'no_labels'
+
     def test_unit_mode_with_no_stock_explains_why_nothing_prints(self, client, admin_hdr):
         product, variants = _create_family(client, admin_hdr, 1)
         item = {'product_id': product['id'], 'variant_id': variants[0]['id']}

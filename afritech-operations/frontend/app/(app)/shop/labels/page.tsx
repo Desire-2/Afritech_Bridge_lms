@@ -251,7 +251,7 @@ export default function BarcodeLabelsPage() {
       if (!nextLabels.length) {
         setError(
           mode === 'unit'
-            ? 'No labels to print. The selected variations have no units on hand — set a Labels count for the rows you want to print, or switch the default quantity.'
+            ? 'No labels to print. The selected variations currently have zero stock — set a Labels count for the rows you want to print, or switch the default quantity.'
             : 'No labels to print. Set a Labels count above 0 for at least one selected variation.',
         );
         setLabels(null);
@@ -538,12 +538,13 @@ export default function BarcodeLabelsPage() {
                   <Field label="Default quantity">
                     <SelectInput value={mode} onChange={(e) => changeMode(e.target.value as any)}>
                       <option value="variation">1 label per variation</option>
-                      <option value="unit">1 per unit on hand</option>
+                      <option value="unit">1 per unit on hand (all branches)</option>
                       <option value="custom">Fixed number</option>
                     </SelectInput>
                   </Field>
                   <div className="form-text">
                     The <b>Labels</b> column overrides the default for any selected variation.
+                    On-hand quantities count every branch, matching the catalogue total.
                   </div>
                 </div>
                 <div className="col-sm-5">
@@ -576,7 +577,7 @@ export default function BarcodeLabelsPage() {
               {nothingToPrint && (
                 <div className="alert alert-warning py-2 small mb-2" role="alert">
                   {mode === 'unit'
-                    ? 'These selected variations have no units on hand. Set a Labels count for any row you still want to print, or switch the default quantity.'
+                    ? 'These selected variations currently have zero stock. Set a Labels count for any row you still want to print, or switch the default quantity.'
                     : 'Set a Labels count above 0 for at least one selected variation.'}
                 </div>
               )}
