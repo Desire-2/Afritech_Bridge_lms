@@ -9,6 +9,13 @@ from ..models.user_models import db, User, Role # For role checking
 from ..models.course_models import Course, Module, Lesson, Enrollment, Quiz, Question, Answer, Submission, Announcement, ApplicationWindow, CohortModuleRelease
 from ..utils.email_notifications import send_announcement_notification
 from ..services.notification_service import notify_announcement_new
+from ..utils.media_upload import (
+    parse_request_body,
+    store_uploaded_file,
+    delete_keys_safely,
+)
+from ..utils.media_validation import MediaValidationError
+from ..services.storage import StorageError
 
 # Helper for role checking (decorator)
 from functools import wraps
@@ -391,7 +398,8 @@ announcement_bp = Blueprint("announcement_bp", __name__, url_prefix="/api/v1/ann
 @role_required(["admin", "instructor"])
 def create_course():
     try:
-        data = request.get_json()
+        data, is_multipart = parse_request_body()
+        uploaded_keys = []  # compensating deletes if the DB write fails
         logger.info(f"[CREATE_COURSE] Received data: {data}")
         
         current_user_id = get_user_id()  # Ensure integer
@@ -509,7 +517,32 @@ def create_course():
         # Persist application_windows if provided
         _sync_application_windows(new_course, data.get("application_windows"))
 
-        db.session.commit()
+        # Optional cover image (multipart) — uploaded inside the transaction;
+        # a failed DB commit compensates by deleting the object.
+        if is_multipart:
+            cover_file = request.files.get('cover_image')
+            if cover_file and cover_file.filename:
+                try:
+                    cover_key, _meta = store_uploaded_file(
+                        'cover', cover_file, course_id=new_course.id
+                    )
+                    uploaded_keys.append(cover_key)
+                    new_course.cover_image_key = cover_key
+                except MediaValidationError as exc:
+                    db.session.rollback()
+                    delete_keys_safely(uploaded_keys)
+                    return jsonify({"message": str(exc)}), exc.status
+                except StorageError as exc:
+                    db.session.rollback()
+                    delete_keys_safely(uploaded_keys)
+                    return jsonify({"message": exc.message}), exc.status_code
+
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            delete_keys_safely(uploaded_keys)  # DB write failed -> compensate
+            raise
         logger.info(f"[CREATE_COURSE] Course committed with ID: {new_course.id}")
         
         return jsonify(new_course.to_dict()), 201
@@ -590,8 +623,37 @@ def update_course(course_id):
     if user.role.name == "instructor" and course.instructor_id != current_user_id:
         return jsonify({"message": "You are not authorized to update this course"}), 403
 
-    data = request.get_json()
+    data, is_multipart = parse_request_body()
+    uploaded_keys = []  # compensating deletes if the DB write fails
+    old_cover_key = course.cover_image_key
     try:
+        # Cover image replace (additive): upload new first, commit, then
+        # delete the old object afterwards.
+        if is_multipart:
+            cover_file = request.files.get('cover_image')
+            if cover_file and cover_file.filename:
+                try:
+                    new_key, _meta = store_uploaded_file(
+                        'cover', cover_file, course_id=course.id
+                    )
+                    uploaded_keys.append(new_key)
+                    course.cover_image_key = new_key
+                except MediaValidationError as exc:
+                    db.session.rollback()
+                    delete_keys_safely(uploaded_keys)
+                    return jsonify({"message": str(exc)}), exc.status
+                except StorageError as exc:
+                    db.session.rollback()
+                    delete_keys_safely(uploaded_keys)
+                    return jsonify({"message": exc.message}), exc.status_code
+        if 'cover_image_key' in data and not (is_multipart and request.files.get('cover_image')):
+            candidate = data.get('cover_image_key')
+            if candidate and not str(candidate).startswith(f'courses/{course.id}/cover/'):
+                return jsonify({"message": "cover_image_key does not belong to this course"}), 400
+            if candidate and candidate != old_cover_key:
+                uploaded_keys.append(candidate)
+            course.cover_image_key = candidate or None
+
         course.title = data.get("title", course.title)
         course.description = data.get("description", course.description)
         course.learning_objectives = data.get("learning_objectives", course.learning_objectives)
@@ -741,7 +803,18 @@ def update_course(course_id):
         if "application_windows" in data:
             _sync_application_windows(course, data.get("application_windows"))
 
-        db.session.commit()
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            delete_keys_safely(uploaded_keys)  # DB write failed -> compensate
+            raise
+
+        # Delete the replaced cover ONLY AFTER the commit succeeded.
+        new_cover_key = course.cover_image_key
+        if old_cover_key and old_cover_key != new_cover_key:
+            delete_keys_safely([old_cover_key])
+
         return jsonify(course.to_dict()), 200
     except Exception as e:
         db.session.rollback()
@@ -1429,22 +1502,77 @@ def create_lesson_for_module(module_id):
     if user.role.name == "instructor" and course.instructor_id != current_user_id:
         return jsonify({"message": "You are not authorized to add lessons to this module"}), 403
 
-    data = request.get_json()
+    data, is_multipart = parse_request_body()
+    uploaded_keys = []  # compensating deletes if the DB write fails
+    has_video_file = (is_multipart and bool(request.files.get('video'))) or bool(
+        data.get('media_pending')
+    )
     try:
+        if has_video_file and "content_data" not in data:
+            content_data = ''  # media lesson: player resolves video via video_key
+        else:
+            content_data = data["content_data"]  # KeyError -> 400, as before
         new_lesson = Lesson(
             title=data["title"],
             content_type=data["content_type"],
-            content_data=data["content_data"],
+            content_data=content_data,
             module_id=module_id,
             order=data.get("order", 0)
         )
         db.session.add(new_lesson)
-        db.session.commit()
+        # Flush so the lesson id exists for the R2 key scheme; media uploads
+        # happen inside the same transaction.
+        db.session.flush()
+
+        if is_multipart:
+            try:
+                f = request.files.get('video')
+                if f and f.filename:
+                    key, _meta = store_uploaded_file(
+                        'video', f, course_id=course.id, lesson_id=new_lesson.id,
+                    )
+                    uploaded_keys.append(key)
+                    new_lesson.video_key = key
+                f = request.files.get('thumbnail')
+                if f and f.filename:
+                    key, _meta = store_uploaded_file(
+                        'thumbnail', f, course_id=course.id, lesson_id=new_lesson.id,
+                    )
+                    uploaded_keys.append(key)
+                    new_lesson.thumbnail_key = key
+                resource_entries = []
+                for f in request.files.getlist('resources'):
+                    if f and f.filename:
+                        key, meta = store_uploaded_file(
+                            'resource', f, course_id=course.id, lesson_id=new_lesson.id,
+                        )
+                        uploaded_keys.append(key)
+                        resource_entries.append({'key': key, **meta})
+                if resource_entries:
+                    new_lesson.resources = json.dumps(resource_entries)
+            except MediaValidationError as exc:
+                db.session.rollback()
+                delete_keys_safely(uploaded_keys)
+                return jsonify({"message": str(exc)}), exc.status
+            except StorageError as exc:
+                db.session.rollback()
+                delete_keys_safely(uploaded_keys)
+                return jsonify({"message": exc.message}), exc.status_code
+
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            delete_keys_safely(uploaded_keys)  # DB write failed -> compensate
+            raise
         return jsonify(new_lesson.to_dict()), 201
     except KeyError as e:
+        db.session.rollback()
+        delete_keys_safely(uploaded_keys)
         return jsonify({"message": f"Missing field: {e}"}), 400
     except Exception as e:
         db.session.rollback()
+        delete_keys_safely(uploaded_keys)
         return jsonify({"message": "Could not create lesson", "error": str(e)}), 500
 
 @module_bp.route("/<int:module_id>/lessons", methods=["GET"])
@@ -1492,13 +1620,85 @@ def update_lesson(lesson_id):
     if user.role.name == "instructor" and course.instructor_id != current_user_id:
         return jsonify({"message": "You are not authorized to update this lesson"}), 403
 
-    data = request.get_json()
+    data, is_multipart = parse_request_body()
+    uploaded_keys = []  # compensating deletes if the DB write fails
+    old_video_key = lesson.video_key
+    old_thumbnail_key = lesson.thumbnail_key
+    old_resource_keys = [r.get('key') for r in lesson.get_resources() if r.get('key')]
     try:
+        # Media replace (additive): upload new first, commit, delete old after.
+        if is_multipart:
+            try:
+                f = request.files.get('video')
+                if f and f.filename:
+                    key, _meta = store_uploaded_file(
+                        'video', f, course_id=course.id, lesson_id=lesson.id,
+                    )
+                    uploaded_keys.append(key)
+                    lesson.video_key = key
+                f = request.files.get('thumbnail')
+                if f and f.filename:
+                    key, _meta = store_uploaded_file(
+                        'thumbnail', f, course_id=course.id, lesson_id=lesson.id,
+                    )
+                    uploaded_keys.append(key)
+                    lesson.thumbnail_key = key
+                resource_entries = []
+                for f in request.files.getlist('resources'):
+                    if f and f.filename:
+                        key, meta = store_uploaded_file(
+                            'resource', f, course_id=course.id, lesson_id=lesson.id,
+                        )
+                        uploaded_keys.append(key)
+                        resource_entries.append({'key': key, **meta})
+                if resource_entries:
+                    lesson.resources = json.dumps(resource_entries)
+            except MediaValidationError as exc:
+                db.session.rollback()
+                delete_keys_safely(uploaded_keys)
+                return jsonify({"message": str(exc)}), exc.status
+            except StorageError as exc:
+                db.session.rollback()
+                delete_keys_safely(uploaded_keys)
+                return jsonify({"message": exc.message}), exc.status_code
+
+        if not is_multipart and 'video_key' in data:
+            candidate = data.get('video_key')
+            if candidate and not str(candidate).startswith(f'courses/{course.id}/lessons/{lesson.id}/video/'):
+                return jsonify({"message": "video_key does not belong to this lesson"}), 400
+            if candidate and candidate != old_video_key:
+                uploaded_keys.append(candidate)
+            lesson.video_key = candidate or None
+        if not is_multipart and 'thumbnail_key' in data:
+            candidate = data.get('thumbnail_key')
+            if candidate and not str(candidate).startswith(f'courses/{course.id}/lessons/{lesson.id}/thumbnail/'):
+                return jsonify({"message": "thumbnail_key does not belong to this lesson"}), 400
+            if candidate and candidate != old_thumbnail_key:
+                uploaded_keys.append(candidate)
+            lesson.thumbnail_key = candidate or None
+
         lesson.title = data.get("title", lesson.title)
         lesson.content_type = data.get("content_type", lesson.content_type)
         lesson.content_data = data.get("content_data", lesson.content_data)
         lesson.order = data.get("order", lesson.order)
-        db.session.commit()
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            delete_keys_safely(uploaded_keys)  # DB write failed -> compensate
+            raise
+
+        # Delete replaced objects ONLY AFTER the commit succeeded.
+        stale = []
+        if old_video_key and old_video_key != lesson.video_key:
+            stale.append(old_video_key)
+        if old_thumbnail_key and old_thumbnail_key != lesson.thumbnail_key:
+            stale.append(old_thumbnail_key)
+        current_resource_keys = {r.get('key') for r in lesson.get_resources()}
+        stale.extend(k for k in old_resource_keys if k not in current_resource_keys)
+        if stale:
+            delete_keys_safely(stale)
+
         return jsonify(lesson.to_dict()), 200
     except Exception as e:
         db.session.rollback()

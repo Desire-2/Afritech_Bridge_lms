@@ -65,6 +65,7 @@ from src.routes.admin_routes import admin_bp # Import admin blueprint
 from src.routes.admin_student_routes import admin_student_bp # Import admin student management blueprint
 from src.routes.system_settings_routes import settings_bp # Import system settings blueprint
 from src.routes.file_upload_routes import file_upload_bp # Import file upload blueprint
+from src.routes.media_routes import media_bp # Import R2 media upload blueprint
 from src.routes.maintenance_routes import maintenance_bp # Import maintenance routes
 from src.routes.notification_routes import notification_bp # Import notification routes
 from src.routes.waitlist_routes import waitlist_bp # Import waitlist management routes
@@ -75,6 +76,7 @@ from src.blueprints.internships.routes import internships_bp # Import internship
 from src.middleware.maintenance_mode import MaintenanceMode # Import maintenance middleware
 from src.utils.db_health import get_pool_status, force_pool_cleanup, check_database_health  # Import DB health utilities
 from src.services.background_service import background_service # Import background service for initialization
+from src.services.storage import StorageError # App-level storage exceptions (R2)
 from src.services.cohort_migration_scheduler import start_cohort_migration_scheduler # Import cohort migration scheduler
 from src.services.cohort_start_notification_scheduler import start_cohort_start_notification_scheduler  # Cohort start email notifications
 from flask_migrate import Migrate
@@ -351,6 +353,7 @@ app.register_blueprint(admin_bp) # Register admin blueprint
 app.register_blueprint(admin_student_bp) # Register admin student management blueprint
 app.register_blueprint(settings_bp) # Register system settings blueprint
 app.register_blueprint(file_upload_bp) # Register file upload blueprint
+app.register_blueprint(media_bp) # Register R2 media upload blueprint (presign/confirm/upload)
 app.register_blueprint(maintenance_bp) # Register maintenance routes (public endpoints)
 app.register_blueprint(notification_bp) # Register notification routes
 app.register_blueprint(waitlist_bp) # Register waitlist management routes
@@ -363,6 +366,21 @@ app.register_blueprint(instructor_settings_bp) # Register instructor settings bl
 # Initialize maintenance mode middleware - MUST BE AFTER BLUEPRINT REGISTRATION
 maintenance_mode = MaintenanceMode(app)
 logger.info("Maintenance mode middleware initialized and active")
+
+# ---------------------------------------------------------------------------
+# Storage (R2) error handler — returns a clean JSON 5xx instead of a stack
+# trace. Additive: only fires for exceptions raised by src.services.storage.
+# ---------------------------------------------------------------------------
+@app.errorhandler(StorageError)
+def handle_storage_error(exc):
+    logger.warning(
+        "storage_error status=%s message=%s",
+        getattr(exc, "status_code", 503),
+        str(exc),
+    )
+    return jsonify({"message": getattr(exc, "message", "Storage operation failed")}), getattr(
+        exc, "status_code", 503
+    )
 
 def _auto_migrate_missing_columns():
     """

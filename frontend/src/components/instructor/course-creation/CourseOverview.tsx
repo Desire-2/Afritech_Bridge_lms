@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Course, Assignment, Project, Quiz } from '@/types/api';
 import CourseCreationService from '@/services/course-creation.service';
+import { uploadMedia, MediaUploadError } from '@/services/media-upload.service';
 
 interface CourseOverviewProps {
   course: Course;
@@ -30,11 +31,43 @@ const CourseOverview: React.FC<CourseOverviewProps> = ({
   });
   const [loading, setLoading] = useState(false);
 
+  // R2 cover (additive — thumbnail URL flow below untouched)
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverProgress, setCoverProgress] = useState<number | null>(null);
+  const coverKey = (course as any).cover_image_key as string | undefined;
+
   const handleSave = async () => {
     try {
       setLoading(true);
       const updatedCourse = await CourseCreationService.updateCourse(course.id, editForm);
-      onCourseUpdate(updatedCourse);
+
+      // Cover uploaded after the save so the key is namespaced under the
+      // existing course; only the key is PUT back (old object deleted
+      // server-side after commit).
+      if (coverFile) {
+        setCoverProgress(0);
+        try {
+          const uploaded = await uploadMedia(coverFile, {
+            purpose: 'cover',
+            courseId: course.id,
+            onProgress: setCoverProgress,
+          });
+          const withCover = await CourseCreationService.updateCourse(course.id, {
+            cover_image_key: uploaded.key,
+          } as any);
+          onCourseUpdate(withCover);
+          setCoverFile(null);
+        } catch (err) {
+          alert(
+            `Course saved, but the cover image failed: ${err instanceof MediaUploadError ? err.message : 'upload error'}`
+          );
+          onCourseUpdate(updatedCourse);
+        } finally {
+          setCoverProgress(null);
+        }
+      } else {
+        onCourseUpdate(updatedCourse);
+      }
       setIsEditing(false);
     } catch (error) {
       console.error('Error updating course:', error);
@@ -245,6 +278,38 @@ const CourseOverview: React.FC<CourseOverviewProps> = ({
                   )}
                   <p className="text-xs text-slate-400">Upload a 16:9 image or paste a URL. Recommended size: 1280x720px.</p>
                 </div>
+              </div>
+
+              {/* R2 cover (additive) */}
+              <div className="mt-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 p-3">
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    Cover image (R2):{' '}
+                    <span className="text-xs text-slate-400">
+                      {coverFile ? coverFile.name : coverKey ? 'Attached' : 'No file selected'}
+                    </span>
+                  </span>
+                  <label className="cursor-pointer text-xs font-medium text-blue-600 hover:underline shrink-0">
+                    Choose file
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={(e) => {
+                        setCoverFile(e.target.files?.[0] || null);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+                {coverProgress !== null && (
+                  <div className="mt-2 h-2 w-full rounded bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                    <div className="h-2 bg-blue-500 transition-all" style={{ width: `${coverProgress}%` }} />
+                  </div>
+                )}
+                <p className="mt-1 text-xs text-slate-400">
+                  Stored in R2 (max 10 MB, JPEG/PNG/WebP). Saved with the course.
+                </p>
               </div>
             </div>
             

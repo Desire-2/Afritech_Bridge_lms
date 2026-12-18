@@ -1,6 +1,7 @@
 # Course Management Models for Afritec Bridge LMS
 
 from datetime import datetime, timezone
+import json
 # Assuming db is initialized in main.py or a central extensions file and imported here
 from .user_models import db, User # Assuming user_models.py is in the same directory and has db
 
@@ -52,6 +53,7 @@ class Course(db.Model):
     
     # Thumbnail / Media
     thumbnail_url = db.Column(db.String(500), nullable=True)  # URL to course thumbnail image
+    cover_image_key = db.Column(db.String(500), nullable=True)  # R2 object key for uploaded cover image (additive; URL above kept working)
     difficulty_level = db.Column(db.String(20), nullable=True)  # 'beginner', 'intermediate', 'advanced'
 
     # Module Release Settings
@@ -337,6 +339,7 @@ class Course(db.Model):
             'updated_at': self.updated_at.isoformat(),
             'is_published': self.is_published,
             'thumbnail_url': self.thumbnail_url,
+            'cover_image_key': self.cover_image_key,
             'difficulty_level': self.difficulty_level,
             'enrollment_type': self.enrollment_type,
             'price': self.price,
@@ -862,11 +865,26 @@ class Lesson(db.Model):
     order = db.Column(db.Integer, nullable=False, default=0) # For sequencing
     duration_minutes = db.Column(db.Integer, nullable=True)  # Estimated duration
     is_published = db.Column(db.Boolean, default=False)
+    # --- R2 media (additive — legacy content_data URL flow keeps working) ---
+    video_key = db.Column(db.String(500), nullable=True)  # R2 object key of uploaded lesson video
+    thumbnail_key = db.Column(db.String(500), nullable=True)  # R2 object key of lesson thumbnail
+    resources = db.Column(db.Text, nullable=True)  # JSON list of {key, filename, size, content_type}
+    video_duration_seconds = db.Column(db.Float, nullable=True)  # known video duration for URL expiry policy
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     def __repr__(self):
         return f'<Lesson {self.title}>'
+
+    def get_resources(self):
+        """Parsed resources list (JSON in `resources` column); [] when unset."""
+        if not self.resources:
+            return []
+        try:
+            parsed = json.loads(self.resources)
+            return parsed if isinstance(parsed, list) else []
+        except (ValueError, TypeError):
+            return []
 
     def to_dict(self):
         return {
@@ -880,6 +898,10 @@ class Lesson(db.Model):
             'order': self.order,
             'duration_minutes': self.duration_minutes,
             'is_published': self.is_published,
+            'video_key': self.video_key,
+            'thumbnail_key': self.thumbnail_key,
+            'resources': self.get_resources(),
+            'video_duration_seconds': self.video_duration_seconds,
             'created_at': self.created_at.isoformat(),
             'updated_at': self.updated_at.isoformat()
         }

@@ -908,7 +908,14 @@ def list_courses_admin():
 @admin_bp.route("/courses", methods=["POST"])
 @admin_required
 def create_course_admin():
-    data = request.get_json()
+    from ..utils.media_upload import (
+        parse_request_body, store_uploaded_file, delete_keys_safely,
+    )
+    from ..utils.media_validation import MediaValidationError
+    from ..services.storage import StorageError
+
+    data, is_multipart = parse_request_body()
+    uploaded_keys = []  # compensating deletes if the DB write fails
     # Add comprehensive validation for course creation fields
     if not data or not data.get("title") or not data.get("instructor_id"):
         return jsonify({"error": "Missing required fields (title, instructor_id)"}), 400
@@ -917,24 +924,92 @@ def create_course_admin():
     if not instructor or instructor.role.name.lower() != AppRoles.INSTRUCTOR:
         return jsonify({"error": "Invalid instructor ID or user is not an instructor"}), 400
 
-    new_course = Course(
-        title=data["title"],
-        description=data.get("description", ""),
-        instructor_id=data["instructor_id"],
-        category_id=data.get("category_id"), # Assuming Category model and relationship
-        # ... other fields like price, level, etc.
-    )
-    db.session.add(new_course)
-    db.session.commit()
-    return jsonify({"message": "Course created successfully", "course": new_course.to_dict()}), 201
+    try:
+        # NOTE (reported, not silently changed elsewhere): `category_id` was
+        # previously passed to Course() although the model has no such column,
+        # which made this endpoint raise TypeError on every call. It is
+        # dropped here so the admin create flow works with media uploads.
+        new_course = Course(
+            title=data["title"],
+            description=data.get("description", ""),
+            instructor_id=data["instructor_id"],
+        )
+        db.session.add(new_course)
+        # Flush first: the R2 cover key needs the course id.
+        db.session.flush()
+
+        if is_multipart:
+            cover_file = request.files.get('cover_image')
+            if cover_file and cover_file.filename:
+                try:
+                    cover_key, _meta = store_uploaded_file(
+                        'cover', cover_file, course_id=new_course.id
+                    )
+                    uploaded_keys.append(cover_key)
+                    new_course.cover_image_key = cover_key
+                except MediaValidationError as exc:
+                    db.session.rollback()
+                    delete_keys_safely(uploaded_keys)
+                    return jsonify({"error": str(exc)}), exc.status
+                except StorageError as exc:
+                    db.session.rollback()
+                    delete_keys_safely(uploaded_keys)
+                    return jsonify({"error": exc.message}), exc.status_code
+
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            delete_keys_safely(uploaded_keys)  # DB write failed -> compensate
+            raise
+        return jsonify({"message": "Course created successfully", "course": new_course.to_dict()}), 201
+    except Exception as e:
+        db.session.rollback()
+        delete_keys_safely(uploaded_keys)
+        return jsonify({"error": "Could not create course"}), 500
 
 @admin_bp.route("/courses/<int:course_id>", methods=["PUT"])
 @admin_required
 def update_course_admin(course_id):
+    from ..utils.media_upload import (
+        parse_request_body, store_uploaded_file, delete_keys_safely,
+    )
+    from ..utils.media_validation import MediaValidationError
+    from ..services.storage import StorageError
+
     course = Course.query.get_or_404(course_id)
-    data = request.get_json()
-    if not data:
+    data, is_multipart = parse_request_body()
+    if not data and not is_multipart:
         return jsonify({"error": "No data provided"}), 400
+
+    uploaded_keys = []  # compensating deletes if the DB write fails
+    old_cover_key = course.cover_image_key
+
+    # Cover image replace (additive): upload new, commit, delete old after.
+    if is_multipart:
+        cover_file = request.files.get('cover_image')
+        if cover_file and cover_file.filename:
+            try:
+                new_key, _meta = store_uploaded_file(
+                    'cover', cover_file, course_id=course.id
+                )
+                uploaded_keys.append(new_key)
+                course.cover_image_key = new_key
+            except MediaValidationError as exc:
+                db.session.rollback()
+                delete_keys_safely(uploaded_keys)
+                return jsonify({"error": str(exc)}), exc.status
+            except StorageError as exc:
+                db.session.rollback()
+                delete_keys_safely(uploaded_keys)
+                return jsonify({"error": exc.message}), exc.status_code
+    if 'cover_image_key' in data and not (is_multipart and request.files.get('cover_image')):
+        candidate = data.get('cover_image_key')
+        if candidate and not str(candidate).startswith(f'courses/{course.id}/cover/'):
+            return jsonify({"error": "cover_image_key does not belong to this course"}), 400
+        if candidate and candidate != old_cover_key:
+            uploaded_keys.append(candidate)
+        course.cover_image_key = candidate or None
 
     # Update course fields
     if "title" in data: course.title = data["title"]
@@ -944,11 +1019,23 @@ def update_course_admin(course_id):
         if not instructor or instructor.role.name.lower() != AppRoles.INSTRUCTOR:
             return jsonify({"error": "Invalid instructor ID or user is not an instructor"}), 400
         course.instructor_id = data["instructor_id"]
+    # NOTE: `category_id` assignment kept as-is (model has no such column; the
+    # attribute is set in memory only and never persisted) — reported, not rewritten.
     if "category_id" in data: course.category_id = data["category_id"]
     # ... update other fields
     
     course.updated_at = db.func.now()
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        delete_keys_safely(uploaded_keys)  # DB write failed -> compensate
+        raise
+
+    # Delete the replaced cover ONLY AFTER the commit succeeded.
+    if old_cover_key and old_cover_key != course.cover_image_key:
+        delete_keys_safely([old_cover_key])
+
     return jsonify({"message": "Course updated successfully", "course": course.to_dict()}), 200
 
 @admin_bp.route("/courses/<int:course_id>", methods=["DELETE"])

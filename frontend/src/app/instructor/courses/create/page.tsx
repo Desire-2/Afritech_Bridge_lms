@@ -3,7 +3,6 @@
 import React, { useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
-import { CourseService } from '@/services/course.service';
 import { CreateCourseRequest } from '@/types/api';
 import { Sparkles, ChevronRight, ChevronLeft, CheckCircle2, AlertCircle } from 'lucide-react';
 import { AICourseGenerator } from '@/components/instructor/ai-agent';
@@ -11,6 +10,12 @@ import { useAutoSave } from '@/hooks/useAutoSave';
 import { AutoSaveIndicator, DraftRestoreBanner } from '@/components/ui/form-components';
 import { z } from 'zod';
 import { validateField } from '@/lib/form-validation';
+import {
+  createCourseWithCover,
+  uploadMedia,
+  MediaUploadError,
+} from '@/services/media-upload.service';
+import apiClient from '@/lib/api-client';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -140,6 +145,11 @@ const CreateCoursePage = () => {
   const [currentStep, setCurrentStep] = useState(0); // 0-indexed
   const [loading, setLoading] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  // R2 cover image (additive — the thumbnail URL flow above is untouched)
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverProgress, setCoverProgress] = useState<number | null>(null);
+  const [createdCourseId, setCreatedCourseId] = useState<number | null>(null);
   const [showAIAssistant, setShowAIAssistant] = useState(false);
 
   const [formData, setFormData] = useState<CourseFormData>(EMPTY_FORM);
@@ -308,12 +318,28 @@ const CreateCoursePage = () => {
         thumbnail_url: formData.thumbnail_url || null,
       };
 
-      const course = await CourseService.createCourse(payload);
+      // Existing JSON flow is unchanged when no cover file is selected.
+      const { course } = await createCourseWithCover(
+        payload as unknown as Record<string, unknown>,
+        coverFile,
+        setCoverProgress
+      );
       clearDraft();
       router.push(`/instructor/courses/${course.id}`);
     } catch (err: unknown) {
-      const errObj = err as { response?: { status?: number; data?: { message?: string } }; message?: string };
-      if (errObj.response?.status === 409) {
+      const errObj = err as {
+        response?: { status?: number; data?: { message?: string } };
+        message?: string;
+        course?: { id: number };
+      };
+      if (errObj.course) {
+        // Course was created; only the cover upload failed. Keep the state
+        // and offer a retry that targets just the cover.
+        setCreatedCourseId(errObj.course.id);
+        setSubmitError(
+          `${errObj.message || 'Cover image upload failed'} — the course was created. Use "Retry cover" to attach it.`
+        );
+      } else if (errObj.response?.status === 409) {
         setSubmitError('A course with this title already exists. Please choose a different title.');
       } else if (errObj.response?.data?.message) {
         setSubmitError(errObj.response.data.message);
@@ -322,6 +348,34 @@ const CreateCoursePage = () => {
       }
     } finally {
       setLoading(false);
+      setCoverProgress(null);
+    }
+  };
+
+  const handleRetryCover = async () => {
+    if (!coverFile || !createdCourseId) return;
+    setLoading(true);
+    setSubmitError(null);
+    try {
+      const uploaded = await uploadMedia(coverFile, {
+        purpose: 'cover',
+        courseId: createdCourseId,
+        onProgress: setCoverProgress,
+      });
+      await apiClient.put(`/courses/${createdCourseId}`, {
+        cover_image_key: uploaded.key,
+      });
+      clearDraft();
+      router.push(`/instructor/courses/${createdCourseId}`);
+    } catch (err) {
+      setSubmitError(
+        err instanceof MediaUploadError
+          ? err.message
+          : 'Cover upload failed again — you can attach it later from the course editor.'
+      );
+    } finally {
+      setLoading(false);
+      setCoverProgress(null);
     }
   };
 
@@ -628,6 +682,67 @@ const CreateCoursePage = () => {
                       Upload a 16:9 image or paste a URL. Recommended size: 1280x720px.
                     </p>
                   </div>
+                </div>
+
+                {/* R2 cover image (additive — uploaded with course creation) */}
+                <div className="mt-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-sm">
+                      <span className="font-medium text-slate-700 dark:text-slate-300">
+                        Cover image (R2)
+                      </span>
+                      <span className="ml-2 text-xs text-slate-400">
+                        {coverFile ? coverFile.name : 'No file selected'}
+                      </span>
+                    </div>
+                    <div className="flex gap-2 shrink-0">
+                      <label className="cursor-pointer inline-flex items-center px-3 py-1.5 bg-slate-600 text-white rounded-md hover:bg-slate-700 transition-colors text-xs font-medium">
+                        Choose file
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="hidden"
+                          onChange={(e) => {
+                            setCoverFile(e.target.files?.[0] || null);
+                            setCreatedCourseId(null);
+                          }}
+                        />
+                      </label>
+                      {coverFile && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCoverFile(null);
+                            setCreatedCourseId(null);
+                          }}
+                          className="text-xs text-red-500 hover:text-red-700"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {coverProgress !== null && (
+                    <div className="mt-2 h-2 w-full rounded bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                      <div
+                        className="h-2 bg-blue-500 transition-all"
+                        style={{ width: `${coverProgress}%` }}
+                      />
+                    </div>
+                  )}
+                  {createdCourseId && coverFile && (
+                    <button
+                      type="button"
+                      onClick={handleRetryCover}
+                      disabled={loading}
+                      className="mt-2 text-xs font-medium text-blue-600 hover:text-blue-800 underline disabled:opacity-50"
+                    >
+                      Retry cover upload
+                    </button>
+                  )}
+                  <p className="mt-1 text-xs text-slate-400">
+                    Stored securely in R2 (max 10 MB, JPEG/PNG/WebP).
+                  </p>
                 </div>
               </div>
 

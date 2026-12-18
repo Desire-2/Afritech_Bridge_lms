@@ -11,6 +11,10 @@ import { AIContentButton } from './AIContentButton';
 import { AIMixedContentButton } from './AIMixedContentButton';
 import MixedContentBuilder from '@/components/instructor/content/MixedContentBuilder';
 import { toast } from 'sonner';
+import {
+  createLessonWithMedia,
+  updateLessonWithMedia,
+} from '@/services/media-upload.service';
 
 interface ModuleManagementProps {
   course: Course;
@@ -68,6 +72,14 @@ const ModuleManagement: React.FC<ModuleManagementProps> = ({ course, onCourseUpd
   const [uploadingImage, setUploadingImage] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+
+  // R2 lesson media (additive — the URL/embed fields below keep working)
+  const [lessonMedia, setLessonMedia] = useState<{
+    video?: File | null;
+    thumbnail?: File | null;
+    resources: File[];
+  }>({ resources: [] });
+  const [mediaProgress, setMediaProgress] = useState<number | null>(null);
 
   // Keyboard shortcuts for markdown formatting
   useEffect(() => {
@@ -285,6 +297,8 @@ const ModuleManagement: React.FC<ModuleManagementProps> = ({ course, onCourseUpd
       duration_minutes: '',
       is_published: false
     });
+    setLessonMedia({ resources: [] });
+    setMediaProgress(null);
   };
 
   // Helper function to get content data configuration based on content type
@@ -684,10 +698,29 @@ const ModuleManagement: React.FC<ModuleManagementProps> = ({ course, onCourseUpd
       }
       
       const durationMinutes = lessonForm.duration_minutes ? parseInt(lessonForm.duration_minutes) : undefined;
-      const newLesson = await CourseCreationService.createLesson(course.id, moduleId, {
-        ...lessonForm,
-        duration_minutes: durationMinutes
-      });
+      const hasMedia = Boolean(lessonMedia.video || lessonMedia.thumbnail || lessonMedia.resources.length);
+      let newLesson: EnhancedLesson;
+      if (hasMedia) {
+        // Existing JSON flow runs first (lesson must exist so R2 keys can be
+        // namespaced under it), then media uploads + one key-only PUT.
+        const result = await createLessonWithMedia(
+          course.id,
+          moduleId,
+          { ...lessonForm, duration_minutes: durationMinutes },
+          {
+            video: lessonMedia.video,
+            thumbnail: lessonMedia.thumbnail,
+            resources: lessonMedia.resources,
+          },
+          setMediaProgress ?? undefined
+        );
+        newLesson = result.lesson;
+      } else {
+        newLesson = await CourseCreationService.createLesson(course.id, moduleId, {
+          ...lessonForm,
+          duration_minutes: durationMinutes
+        });
+      }
       
       setModules(modules.map(m => 
         m.id === moduleId 
@@ -710,10 +743,26 @@ const ModuleManagement: React.FC<ModuleManagementProps> = ({ course, onCourseUpd
     setActionLoading(`update-lesson-${moduleId}-${lessonId}`);
     try {
       const durationMinutes = lessonForm.duration_minutes ? parseInt(lessonForm.duration_minutes) : undefined;
-      const updatedLesson = await CourseCreationService.updateLesson(course.id, moduleId, lessonId, {
-        ...lessonForm,
-        duration_minutes: durationMinutes
-      });
+      let updatedLesson: EnhancedLesson;
+      if (lessonMedia.video || lessonMedia.thumbnail || lessonMedia.resources.length) {
+        // Upload media first (lesson already exists, so keys are namespaced),
+        // then one key-only PUT; backend deletes replaced objects after commit.
+        updatedLesson = await updateLessonWithMedia(
+          course.id, moduleId, lessonId,
+          { ...lessonForm, duration_minutes: durationMinutes },
+          {
+            video: lessonMedia.video,
+            thumbnail: lessonMedia.thumbnail,
+            resources: lessonMedia.resources,
+          },
+          setMediaProgress ?? undefined
+        );
+      } else {
+        updatedLesson = await CourseCreationService.updateLesson(course.id, moduleId, lessonId, {
+          ...lessonForm,
+          duration_minutes: durationMinutes
+        });
+      }
       
       setModules(modules.map(m => 
         m.id === moduleId 
@@ -1821,6 +1870,56 @@ const ModuleManagement: React.FC<ModuleManagementProps> = ({ course, onCourseUpd
                               </div>
                             </div>
                             
+                            {/* R2 lesson media (additive — URL/embed fields above stay) */}
+                            <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-600 p-3 space-y-2">
+                              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                                Media files (R2)
+                              </p>
+                              <div className="flex flex-wrap gap-3 text-xs">
+                                <label className="cursor-pointer rounded border border-slate-300 dark:border-slate-600 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-700">
+                                  {lessonMedia.video ? `✓ ${lessonMedia.video.name}` : 'Video file'}
+                                  <input
+                                    type="file"
+                                    accept="video/mp4,video/webm,video/quicktime"
+                                    className="hidden"
+                                    onChange={(e) => setLessonMedia(prev => ({ ...prev, video: e.target.files?.[0] || null }))}
+                                  />
+                                </label>
+                                <label className="cursor-pointer rounded border border-slate-300 dark:border-slate-600 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-700">
+                                  {lessonMedia.thumbnail ? `✓ ${lessonMedia.thumbnail.name}` : 'Thumbnail'}
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    className="hidden"
+                                    onChange={(e) => setLessonMedia(prev => ({ ...prev, thumbnail: e.target.files?.[0] || null }))}
+                                  />
+                                </label>
+                                <label className="cursor-pointer rounded border border-slate-300 dark:border-slate-600 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-700">
+                                  {lessonMedia.resources.length
+                                    ? `✓ ${lessonMedia.resources.length} resource(s)`
+                                    : 'Resource files'}
+                                  <input
+                                    type="file"
+                                    multiple
+                                    accept=".pdf,.doc,.docx,application/pdf"
+                                    className="hidden"
+                                    onChange={(e) => setLessonMedia(prev => ({
+                                      ...prev,
+                                      resources: Array.from(e.target.files || []),
+                                    }))}
+                                  />
+                                </label>
+                              </div>
+                              {mediaProgress !== null && (
+                                <div className="h-2 w-full rounded bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                                  <div className="h-2 bg-blue-500 transition-all" style={{ width: `${mediaProgress}%` }} />
+                                </div>
+                              )}
+                              <p className="text-xs text-slate-500 dark:text-slate-400">
+                                Stored in R2 (video max 2 GB MP4/WebM/MOV). Uploaded after the lesson is saved.
+                              </p>
+                            </div>
+
                             <div className="flex justify-end space-x-3">
                               <button
                                 onClick={() => {
@@ -2172,6 +2271,56 @@ const ModuleManagement: React.FC<ModuleManagementProps> = ({ course, onCourseUpd
                               })()}
                             </div>
                             
+                            {/* R2 lesson media (additive — URL/embed fields above stay) */}
+                            <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-600 p-3 space-y-2">
+                              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                                Media files (R2)
+                              </p>
+                              <div className="flex flex-wrap gap-3 text-xs">
+                                <label className="cursor-pointer rounded border border-slate-300 dark:border-slate-600 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-700">
+                                  {lessonMedia.video ? `✓ ${lessonMedia.video.name}` : 'Video file'}
+                                  <input
+                                    type="file"
+                                    accept="video/mp4,video/webm,video/quicktime"
+                                    className="hidden"
+                                    onChange={(e) => setLessonMedia(prev => ({ ...prev, video: e.target.files?.[0] || null }))}
+                                  />
+                                </label>
+                                <label className="cursor-pointer rounded border border-slate-300 dark:border-slate-600 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-700">
+                                  {lessonMedia.thumbnail ? `✓ ${lessonMedia.thumbnail.name}` : 'Thumbnail'}
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    className="hidden"
+                                    onChange={(e) => setLessonMedia(prev => ({ ...prev, thumbnail: e.target.files?.[0] || null }))}
+                                  />
+                                </label>
+                                <label className="cursor-pointer rounded border border-slate-300 dark:border-slate-600 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-700">
+                                  {lessonMedia.resources.length
+                                    ? `✓ ${lessonMedia.resources.length} resource(s)`
+                                    : 'Resource files'}
+                                  <input
+                                    type="file"
+                                    multiple
+                                    accept=".pdf,.doc,.docx,application/pdf"
+                                    className="hidden"
+                                    onChange={(e) => setLessonMedia(prev => ({
+                                      ...prev,
+                                      resources: Array.from(e.target.files || []),
+                                    }))}
+                                  />
+                                </label>
+                              </div>
+                              {mediaProgress !== null && (
+                                <div className="h-2 w-full rounded bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                                  <div className="h-2 bg-blue-500 transition-all" style={{ width: `${mediaProgress}%` }} />
+                                </div>
+                              )}
+                              <p className="text-xs text-slate-500 dark:text-slate-400">
+                                New files replace the stored ones after save (old objects deleted post-commit).
+                              </p>
+                            </div>
+
                             <div className="flex justify-end space-x-3">
                               <button
                                 onClick={() => {

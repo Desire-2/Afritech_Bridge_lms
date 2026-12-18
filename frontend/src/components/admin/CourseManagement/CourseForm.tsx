@@ -8,6 +8,7 @@ import {
   CourseFormData,
   InstructorOption,
 } from "@/services/admin.service";
+import { uploadMedia, MediaUploadError } from "@/services/media-upload.service";
 
 interface CourseFormProps {
   courseId?: number;
@@ -69,6 +70,11 @@ export const CourseForm: React.FC<CourseFormProps> = ({ courseId, onSuccess, onC
   const [activeTab, setActiveTab] = useState<Tab>("basic");
   const isEditMode = !!courseId;
 
+  // R2 cover image (additive — the thumbnail URL flow above is untouched)
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverKey, setCoverKey] = useState<string | null>(null);
+  const [coverProgress, setCoverProgress] = useState<number | null>(null);
+
   // Fetch instructors list
   useEffect(() => {
     const load = async () => {
@@ -126,6 +132,7 @@ export const CourseForm: React.FC<CourseFormProps> = ({ courseId, onSuccess, onC
         thumbnail_url: course.thumbnail_url ?? null,
         difficulty_level: course.difficulty_level ?? "",
       });
+      setCoverKey((course as any).cover_image_key ?? null);
     } catch (err: any) {
       setError(err.message || "Failed to load course");
     } finally {
@@ -190,12 +197,40 @@ export const CourseForm: React.FC<CourseFormProps> = ({ courseId, onSuccess, onC
       if (!payload.cohort_end_date) delete payload.cohort_end_date;
       if (!payload.start_date) delete payload.start_date;
 
+      let savedCourseId: number | null = null;
       if (isEditMode) {
         await AdminService.updateCourse(courseId!, payload);
+        savedCourseId = courseId!;
         setSuccess("Course updated successfully!");
       } else {
-        await AdminService.createCourse(payload);
+        const created = await AdminService.createCourse(payload);
+        savedCourseId = created?.course?.id ?? null;
         setSuccess("Course created successfully!");
+      }
+
+      // R2 cover (additive): uploaded after the course exists so the object
+      // key can be namespaced under it; only the key is PUT back.
+      if (coverFile && savedCourseId) {
+        try {
+          setCoverProgress(0);
+          const uploaded = await uploadMedia(coverFile, {
+            purpose: "cover",
+            courseId: savedCourseId,
+            onProgress: setCoverProgress,
+          });
+          await AdminService.updateCourse(savedCourseId, {
+            cover_image_key: uploaded.key,
+          } as Partial<CourseFormData>);
+          setCoverKey(uploaded.key);
+          setCoverFile(null);
+        } catch (err: any) {
+          setError(
+            `Course saved, but the cover image failed: ${err instanceof MediaUploadError ? err.message : err.message || "upload error"}`
+          );
+          return;
+        } finally {
+          setCoverProgress(null);
+        }
       }
 
       setTimeout(() => {
@@ -370,6 +405,53 @@ export const CourseForm: React.FC<CourseFormProps> = ({ courseId, onSuccess, onC
                     Upload a thumbnail image (JPEG, PNG, or WEBP). Will be shown on course cards.
                   </p>
                 </div>
+              </div>
+
+              {/* R2 cover image (additive — thumbnail URL flow above untouched) */}
+              <div className="mt-4 rounded-lg border border-dashed border-brand-lighter p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm">
+                    <span className="font-medium text-slate-300">Cover image (R2)</span>
+                    <span className="ml-2 text-xs text-slate-500">
+                      {coverFile ? coverFile.name : coverKey ? "Attached" : "No file selected"}
+                    </span>
+                  </div>
+                  <div className="flex gap-2 shrink-0">
+                    <label className="cursor-pointer text-xs font-medium text-accent hover:underline">
+                      {coverKey ? "Replace" : "Choose file"}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          setCoverFile(e.target.files?.[0] || null);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    {coverKey && !coverFile && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          AdminService.updateCourse(courseId!, {
+                            cover_image_key: null,
+                          } as Partial<CourseFormData>).then(() => setCoverKey(null))
+                        }
+                        className="text-xs text-red-400 hover:text-red-300"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {coverProgress !== null && (
+                  <div className="mt-2 h-2 w-full rounded bg-brand-light overflow-hidden">
+                    <div className="h-2 bg-accent transition-all" style={{ width: `${coverProgress}%` }} />
+                  </div>
+                )}
+                <p className={helpClass}>
+                  Stored in R2 (max 10 MB, JPEG/PNG/WebP). Saved together with the course.
+                </p>
               </div>
             </div>
 
