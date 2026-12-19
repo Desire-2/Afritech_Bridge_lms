@@ -55,6 +55,8 @@ interface LessonContentProps {
   videoProgress?: number;
   videoCurrentTime?: number;
   videoDuration?: number;
+  /** Phase 4 (R2): saved playback position (seconds) for video resume. */
+  initialVideoTime?: number;
   moduleScoring: any;
   lessonScore: number;
   currentLessonQuizScore?: number;
@@ -110,6 +112,7 @@ export const LessonContent: React.FC<LessonContentProps> = ({
   videoProgress = 0,
   videoCurrentTime = 0,
   videoDuration = 0,
+  initialVideoTime = 0,
   moduleScoring,
   lessonScore,
   currentLessonQuizScore = 0,
@@ -663,8 +666,12 @@ export const LessonContent: React.FC<LessonContentProps> = ({
                     content_data: currentLesson.content_data || currentLesson.content || '',
                     description: currentLesson.description,
                     learning_objectives: currentLesson.learning_objectives,
-                    duration_minutes: currentLesson.duration_minutes
+                    duration_minutes: currentLesson.duration_minutes,
+                    id: currentLesson.id,
+                    video_key: currentLesson.video_key,
+                    video_duration_seconds: currentLesson.video_duration_seconds
                   }}
+                  initialResumeTime={Math.max(initialVideoTime, videoCurrentTime)}
                   onVideoProgress={onVideoProgress}
                   onVideoComplete={onVideoComplete}
                   onMixedContentVideoProgress={onMixedContentVideoProgress}
@@ -1672,8 +1679,12 @@ export const LessonContent: React.FC<LessonContentProps> = ({
                   content_data: currentLesson.content_data || currentLesson.content || '',
                   description: currentLesson.description,
                   learning_objectives: currentLesson.learning_objectives,
-                  duration_minutes: currentLesson.duration_minutes
+                  duration_minutes: currentLesson.duration_minutes,
+                  id: currentLesson.id,
+                  video_key: currentLesson.video_key,
+                  video_duration_seconds: currentLesson.video_duration_seconds
                 }}
+                initialResumeTime={Math.max(initialVideoTime, videoCurrentTime)}
                 onVideoProgress={onVideoProgress}
                 onVideoComplete={onVideoComplete}
                 onMixedContentVideoProgress={onMixedContentVideoProgress}

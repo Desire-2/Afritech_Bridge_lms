@@ -335,6 +335,35 @@ def _clamp_expires(expires_in: int) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Lesson-video URL TTL policy (Phase 4)
+# ---------------------------------------------------------------------------
+
+VIDEO_URL_GRACE_SECONDS = 900  # tail time allowed beyond the video duration
+VIDEO_URL_MIN_TTL = 3600  # floor for known durations (1h)
+VIDEO_URL_DEFAULT_TTL = 14400  # 4h when duration is unknown (agreed default)
+VIDEO_URL_MAX_TTL = PRESIGN_MAX_EXPIRES  # never exceed the 7-day presign cap
+
+
+def video_presign_ttl(duration_seconds: Optional[float]) -> int:
+    """TTL for lesson-video presigned GET URLs.
+
+    - Known duration: ``max(duration + 900s grace, 3600s)``, capped at 7 days,
+      so playback cannot expire mid-video (plus refresh headroom).
+    - Unknown or invalid duration: 4 hours (agreed default).
+    """
+    if duration_seconds is None:
+        ttl = VIDEO_URL_DEFAULT_TTL
+    else:
+        try:
+            ttl = int(float(duration_seconds)) + VIDEO_URL_GRACE_SECONDS
+        except (TypeError, ValueError):
+            ttl = VIDEO_URL_DEFAULT_TTL
+        else:
+            ttl = max(VIDEO_URL_MIN_TTL, min(VIDEO_URL_MAX_TTL, ttl))
+    return _clamp_expires(ttl)
+
+
+# ---------------------------------------------------------------------------
 # Operations
 # ---------------------------------------------------------------------------
 

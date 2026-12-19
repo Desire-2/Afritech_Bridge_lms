@@ -427,6 +427,21 @@ export class StudentApiService {
     return response.data;
   }
 
+  /**
+   * Phase 4 (R2 playback): presigned GET URL for the lesson's uploaded video.
+   * Authorize-before-sign happens server side; the URL is ephemeral — never
+   * store it, just play it and refresh before `expires_in` elapses.
+   */
+  static async getLessonVideoUrl(lessonId: number): Promise<{
+    url: string;
+    expires_in: number;
+    expires_at: string;
+    video_duration_seconds: number | null;
+  }> {
+    const response = await api.get(`/lessons/${lessonId}/video-url`);
+    return response.data;
+  }
+
   static async completeLesson(lessonId: number, data: any): Promise<any> {
     try {
       // Check if token exists before making request

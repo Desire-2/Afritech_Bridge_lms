@@ -54,6 +54,16 @@ export const useProgressTracking = ({
   const maxReadingProgressRef = useRef<number>(0); // Track maximum reading progress reached
   const maxEngagementScoreRef = useRef<number>(0); // Track maximum engagement score reached
   const [progressLoaded, setProgressLoaded] = useState<boolean>(false);
+  // Phase 4 (R2): last saved video position for resume (0 when none/completed).
+  // Tagged with the lesson id it belongs to so a value loaded for the previous
+  // lesson can never leak into the next lesson's first render.
+  const [savedVideo, setSavedVideo] = useState<{ lessonId: number | null; time: number }>(
+    { lessonId: null, time: 0 }
+  );
+  // Mirror of the lesson currently on screen, so in-flight responses from a
+  // previous lesson can be discarded (state closures go stale mid-fetch).
+  const activeLessonIdRef = useRef<number | null>(currentLesson?.id ?? null);
+  activeLessonIdRef.current = currentLesson?.id ?? null;
   
   // Completion threshold (80%)
   const COMPLETION_THRESHOLD = 80;
@@ -61,11 +71,18 @@ export const useProgressTracking = ({
   // Load existing progress from backend
   const loadExistingProgress = useCallback(async () => {
     if (!currentLesson) return;
-    
+    const lessonId = currentLesson.id;
+    // Clear any resume position carried over from the previous lesson
+    // immediately — the async fetch below re-populates it for this lesson.
+    setSavedVideo({ lessonId, time: 0 });
+
     try {
-      const response = await StudentApiService.getLessonProgress(currentLesson.id);
+      const response = await StudentApiService.getLessonProgress(lessonId);
       const existingProgress = response.progress;
-      
+
+      // Ignore a stale response that arrives after the student moved on
+      if (activeLessonIdRef.current !== lessonId) return;
+
       if (existingProgress) {
         console.log('📊 Loaded existing progress:', existingProgress);
         
@@ -75,6 +92,12 @@ export const useProgressTracking = ({
         setScrollProgress(existingProgress.scroll_progress || 0);
         setEngagementScore(existingProgress.engagement_score || 0);
         setIsLessonCompleted(existingProgress.completed || false);
+
+        // Phase 4 (R2): resume position — skip when the lesson is finished
+        setSavedVideo({
+          lessonId,
+          time: existingProgress.completed ? 0 : Math.max(0, existingProgress.video_current_time || 0),
+        });
         
         // Initialize max progress refs with loaded values
         maxScrollProgressRef.current = existingProgress.scroll_progress || 0;
@@ -645,6 +668,11 @@ export const useProgressTracking = ({
     isLessonCompleted,
     completionInProgress,
     progressLoaded,
+    // Only expose a resume position that belongs to the current lesson
+    savedVideoTime:
+      savedVideo.lessonId != null && savedVideo.lessonId === currentLesson?.id
+        ? savedVideo.time
+        : 0,
     nextLessonInfo,
     completionThreshold: COMPLETION_THRESHOLD,
     updateReadingProgress,

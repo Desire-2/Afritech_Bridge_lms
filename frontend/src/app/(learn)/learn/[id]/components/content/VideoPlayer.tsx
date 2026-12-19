@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Video, CheckCircle, Lock, Loader2, Maximize2, Minimize2, AlertCircle } from "lucide-react";
+import { useSignedVideoUrl } from "./useSignedVideoUrl";
 
 // ── Duration formatting ────────────────────────────────────────────
 const fmt = (s: number): string => {
@@ -84,6 +85,12 @@ export interface VideoPlayerProps {
   videoUrl: string;
   lessonTitle: string;
   isMainVideo: boolean;
+  /** Phase 4 (R2): with `videoKey`, playback uses a presigned URL fetched and
+   * auto-refreshed from the backend instead of `videoUrl` (legacy stays as-is). */
+  lessonId?: number;
+  videoKey?: string | null;
+  /** Saved playback position (seconds) to resume on first load. */
+  initialResumeTime?: number;
   mixedContentIndex?: number;
   onComplete?: () => void;
   onProgress?: (progress: number, currentTime?: number, duration?: number) => void;
@@ -93,7 +100,7 @@ export interface VideoPlayerProps {
 
 // ── VideoPlayer Component ──────────────────────────────────────────
 export const VideoPlayer: React.FC<VideoPlayerProps> = ({
-  videoUrl, lessonTitle, isMainVideo, mixedContentIndex,
+  videoUrl, lessonTitle, isMainVideo, lessonId, videoKey, initialResumeTime = 0, mixedContentIndex,
   onComplete, onProgress, onMixedContentVideoProgress, onMixedContentVideoComplete,
 }) => {
   const [isPlaying, setIsPlaying] = useState(false);
@@ -107,6 +114,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [videoLoading, setVideoLoading] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
 
+  // Phase 4 (R2): presigned URL with automatic refresh before expiry
+  const { url: signedUrl, error: signError, refresh: refreshSignedUrl } =
+    useSignedVideoUrl(lessonId, videoKey);
+  const useR2 = Boolean(videoKey && lessonId);
+  const effectiveUrl = useR2 ? signedUrl ?? "" : videoUrl;
+
   const videoRef = useRef<HTMLVideoElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const youtubePlayerRef = useRef<any>(null);
@@ -114,9 +127,19 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const progressIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const isYouTube = videoUrl.includes("youtube.com") || videoUrl.includes("youtu.be");
-  const isVimeo = videoUrl.includes("vimeo.com");
-  const isDirect = !isYouTube && !isVimeo && /\.(mp4|webm|ogg|mov)$/i.test(videoUrl);
+  // Phase 4 (R2) resume state — survives presigned-URL swaps within a lesson
+  const lastTrackedTimeRef = useRef(0);        // last position seen on timeupdate
+  const wasPlayingRef = useRef(false);         // playback state across URL swaps
+  const initialResumeDoneRef = useRef(false);  // saved position applied or skipped
+  const initialResumeTimeRef = useRef(initialResumeTime);
+  const signErrorRetryRef = useRef(0);         // capped auto-retries on media error
+  initialResumeTimeRef.current = initialResumeTime;
+
+  const isYouTube = effectiveUrl.includes("youtube.com") || effectiveUrl.includes("youtu.be");
+  const isVimeo = effectiveUrl.includes("vimeo.com");
+  // Presigned URLs look like `.../video/abc.mp4?X-Amz-...` — allow a query
+  // string after the extension, or progress listeners would never attach.
+  const isDirect = !isYouTube && !isVimeo && /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(effectiveUrl);
 
   const markWatched = useCallback(() => {
     if (!videoWatched) {
@@ -219,21 +242,64 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     };
   }, [isVimeo, isMainVideo, markWatched]);
 
-  // Direct video: track progress
+  // Direct video: track progress + restore position across presigned-URL refreshes
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !isDirect) return;
     const onTime = () => {
+      lastTrackedTimeRef.current = video.currentTime;
       const pct = (video.currentTime / video.duration) * 100;
       setVideoProgress(pct);
       setCurrentTime(video.currentTime);
       if (pct >= 90) markWatched();
     };
-    const onMeta = () => { setVideoDuration(video.duration); video.playbackRate = playbackSpeed; };
+    const onMeta = () => {
+      setVideoDuration(video.duration);
+      video.playbackRate = playbackSpeed;
+      // Restore playback position: a URL refresh continues where the student
+      // was; a first load resumes from the saved position (initialResumeTime).
+      const hasPlayed = wasPlayingRef.current || lastTrackedTimeRef.current > 1;
+      let target = lastTrackedTimeRef.current;
+      if (!initialResumeDoneRef.current && !hasPlayed) {
+        const saved = initialResumeTimeRef.current;
+        if (saved > 1 && video.duration > 0 && saved < video.duration * 0.95) {
+          target = Math.max(target, saved);
+        }
+      }
+      if (hasPlayed || (initialResumeTimeRef.current > 1 && target > 1)) {
+        initialResumeDoneRef.current = true;
+      }
+      if (target > 1 && Math.abs(video.currentTime - target) > 1) {
+        try { video.currentTime = target; } catch {}
+      }
+      // Keep playing through a URL refresh if it was playing
+      if (wasPlayingRef.current && video.paused) video.play().catch(() => {});
+    };
     video.addEventListener("timeupdate", onTime);
     video.addEventListener("loadedmetadata", onMeta);
     return () => { video.removeEventListener("timeupdate", onTime); video.removeEventListener("loadedmetadata", onMeta); };
-  }, [isDirect, markWatched, playbackSpeed]);
+  }, [isDirect, markWatched, playbackSpeed, effectiveUrl]);
+
+  // Saved position can arrive after first metadata (progress loads async) —
+  // apply it once, unless the student already started watching.
+  useEffect(() => {
+    if (!initialResumeTime || initialResumeDoneRef.current) return;
+    const video = videoRef.current;
+    if (!video || video.readyState < 1 || !(video.duration > 0)) return;
+    if (wasPlayingRef.current || lastTrackedTimeRef.current > 1 || video.currentTime > 1) {
+      initialResumeDoneRef.current = true;
+      return;
+    }
+    if (initialResumeTime >= video.duration * 0.95) {
+      initialResumeDoneRef.current = true; // essentially finished — don't jump
+      return;
+    }
+    try { video.currentTime = initialResumeTime; } catch {}
+    initialResumeDoneRef.current = true;
+  }, [initialResumeTime, effectiveUrl]);
+
+  // A refreshed (re-signed) URL gets a clean slate for transient errors
+  useEffect(() => { if (effectiveUrl) setVideoError(null); }, [effectiveUrl]);
 
   // Keyboard shortcuts for direct video
   useEffect(() => {
@@ -261,7 +327,33 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   }, []);
 
   // ── Render ──────────────────────────────────────────────────────
-  if (!videoUrl?.trim()) {
+  // Phase 4 (R2): states while obtaining the signed URL
+  if (useR2 && !effectiveUrl) {
+    if (signError) {
+      return (
+        <Alert className="bg-red-900/20 border-red-700">
+          <AlertCircle className="h-5 w-5 text-red-400" />
+          <AlertDescription className="text-red-200">
+            <p className="font-semibold mb-2">❌ {signError}</p>
+            <button
+              onClick={refreshSignedUrl}
+              className="px-3 py-1.5 text-sm bg-red-800 hover:bg-red-700 rounded-md text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+            >
+              Retry
+            </button>
+          </AlertDescription>
+        </Alert>
+      );
+    }
+    return (
+      <div className="flex items-center justify-center aspect-video bg-black/60 rounded-lg">
+        <Loader2 className="h-8 w-8 text-blue-400 animate-spin" />
+        <span className="ml-3 text-white text-sm">Preparing video...</span>
+      </div>
+    );
+  }
+
+  if (!effectiveUrl?.trim()) {
     return (
       <Alert className="bg-red-900/20 border-red-700">
         <AlertCircle className="h-5 w-5 text-red-400" />
@@ -301,17 +393,27 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     // Direct video
     return (
       <video
+        key={effectiveUrl}
         ref={videoRef}
         controls
         controlsList="nodownload"
         className="w-full h-full"
-        onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
-        onError={() => setVideoError("Failed to load video.")}
+        onPlay={() => { setIsPlaying(true); wasPlayingRef.current = true; }}
+        onPause={() => { setIsPlaying(false); wasPlayingRef.current = false; }}
+        onError={() => {
+          // An expired presigned URL (clock skew, device sleep) 403s here —
+          // re-sign and retry a couple of times before surfacing the error.
+          if (useR2 && signErrorRetryRef.current < 2) {
+            signErrorRetryRef.current += 1;
+            refreshSignedUrl();
+            return;
+          }
+          setVideoError("Failed to load video.");
+        }}
         onLoadStart={() => setVideoLoading(true)}
         onLoadedData={() => setVideoLoading(false)}
       >
-        <source src={videoUrl} type="video/mp4" />
+        <source src={effectiveUrl} type="video/mp4" />
         Your browser does not support the video tag.
       </video>
     );

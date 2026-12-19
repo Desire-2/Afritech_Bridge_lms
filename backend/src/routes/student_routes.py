@@ -589,7 +589,13 @@ def get_lesson_progress(lesson_id):
                 "lesson_score": score_breakdown['total_score'],
                 "score_breakdown": score_breakdown,
                 "has_quiz": has_quiz,
-                "has_assignment": has_assignment
+                "has_assignment": has_assignment,
+                # Additive (Phase 4): saved video state so the player can resume
+                # where the student left off. POST already stored these.
+                "video_current_time": lesson_completion.video_current_time or 0,
+                "video_progress": lesson_completion.video_progress or 0,
+                "video_duration": lesson_completion.video_duration or 0,
+                "video_completed": bool(lesson_completion.video_completed)
             }
         }), 200
     else:
@@ -603,6 +609,11 @@ def get_lesson_progress(lesson_id):
                 "completed": False,
                 "last_updated": None,
                 "lesson_score": 0,
+                # Additive (Phase 4): same video fields as the record branch
+                "video_current_time": 0,
+                "video_progress": 0,
+                "video_duration": 0,
+                "video_completed": False,
                 "score_breakdown": {
                     'scores': {'reading': 0, 'engagement': 0, 'quiz': 0, 'assignment': 0},
                     'weights': {'reading': 50 if not has_quiz and not has_assignment else 25, 

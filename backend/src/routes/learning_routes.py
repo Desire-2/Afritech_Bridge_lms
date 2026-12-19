@@ -462,7 +462,11 @@ def get_course_for_learning(course_id):
                     "learning_objectives": l.learning_objectives or "",
                     "order": l.order,
                     "duration_minutes": l.duration_minutes,
-                    "is_published": l.is_published
+                    "is_published": l.is_published,
+                    # Phase 4 (R2): lets the player resolve an uploaded video
+                    # via a presigned URL instead of content_data
+                    "video_key": l.video_key,
+                    "video_duration_seconds": l.video_duration_seconds
                 } for l in lessons_by_module.get(m.id, [])]
             } for m in modules]
         }

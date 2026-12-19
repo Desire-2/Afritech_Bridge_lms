@@ -1,6 +1,6 @@
 # Course Management API Routes for Afritec Bridge LMS
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
@@ -15,6 +15,7 @@ from ..utils.media_upload import (
     delete_keys_safely,
 )
 from ..utils.media_validation import MediaValidationError
+from ..services import storage
 from ..services.storage import StorageError
 
 # Helper for role checking (decorator)
@@ -1607,6 +1608,54 @@ def get_lesson(lesson_id):
         except Exception:
              return jsonify({"message": "Lesson not found or part of an unpublished course"}), 404
     return jsonify(lesson.to_dict()), 200
+
+@lesson_bp.route("/<int:lesson_id>/video-url", methods=["GET"])
+@jwt_required()
+def get_lesson_video_url(lesson_id):
+    """Presigned GET URL for the lesson's R2 video (Phase 4).
+
+    Authorize BEFORE signing: admins, the course's instructor, or students
+    with an active enrollment (non-owners only for published courses, which
+    mirrors get_lesson's visibility rules). The signed URL is ephemeral —
+    never stored and never logged here.
+    """
+    lesson = Lesson.query.get_or_404(lesson_id)
+    module = Module.query.get_or_404(lesson.module_id)
+    course = Course.query.get_or_404(module.course_id)
+
+    if not lesson.video_key:
+        return jsonify({"message": "Lesson has no uploaded video"}), 404
+
+    current_user_id = get_user_id()
+    user = User.query.get(current_user_id) if current_user_id else None
+    if not user or not user.role:
+        return jsonify({"message": "Authentication required"}), 401
+
+    role = user.role.name
+    is_admin = role == "admin"
+    is_owner = role == "instructor" and course.instructor_id == user.id
+
+    if not (is_admin or is_owner):
+        if not course.is_published:
+            return jsonify({"message": "Video not found"}), 404
+        enrollment = Enrollment.query.filter_by(
+            student_id=current_user_id, course_id=course.id
+        ).first()
+        if not enrollment:
+            return jsonify({"message": "Not enrolled in this course"}), 403
+
+    # TTL policy: storage.video_presign_ttl (duration + grace, 1h floor,
+    # 4h default when unknown, 7-day cap). StorageError propagates to the
+    # app-level handler (clean JSON 5xx).
+    ttl = storage.video_presign_ttl(lesson.video_duration_seconds)
+    url = storage.presign_get(lesson.video_key, expires_in=ttl)
+
+    return jsonify({
+        "url": url,
+        "expires_in": ttl,
+        "expires_at": (datetime.utcnow() + timedelta(seconds=ttl)).isoformat() + "Z",
+        "video_duration_seconds": lesson.video_duration_seconds,
+    }), 200
 
 @lesson_bp.route("/<int:lesson_id>", methods=["PUT"])
 @role_required(["admin", "instructor"])

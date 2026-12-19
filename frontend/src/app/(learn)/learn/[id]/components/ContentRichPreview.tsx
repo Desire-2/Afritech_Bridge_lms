@@ -20,10 +20,16 @@ interface LessonShape {
   description?: string;
   learning_objectives?: string;
   duration_minutes?: number;
+  /** Phase 4 (R2): present when the lesson has an uploaded video. */
+  id?: number;
+  video_key?: string | null;
+  video_duration_seconds?: number | null;
 }
 
 export interface ContentRichPreviewProps {
   lesson: LessonShape;
+  /** Saved playback position (seconds) for resuming the main video. */
+  initialResumeTime?: number;
   onVideoComplete?: () => void;
   onVideoProgress?: (progress: number, currentTime?: number, duration?: number) => void;
   onMixedContentVideoProgress?: (videoIndex: number, progress: number) => void;
@@ -75,7 +81,7 @@ const typeConfig: Record<string, { icon: React.ReactNode; label: string; color: 
 
 // ── Main Component ─────────────────────────────────────────────────
 export const ContentRichPreview: React.FC<ContentRichPreviewProps> = ({
-  lesson, onVideoComplete, onVideoProgress, onMixedContentVideoProgress,
+  lesson, initialResumeTime = 0, onVideoComplete, onVideoProgress, onMixedContentVideoProgress,
   onMixedContentVideoComplete, onSectionProgress, hasQuiz, hasAssignments,
   isLessonCompleted, onSwitchToQuiz, onSwitchToAssignment, onGoToNextLesson,
 }) => {
@@ -96,6 +102,9 @@ export const ContentRichPreview: React.FC<ContentRichPreviewProps> = ({
             videoUrl={lesson.content_data}
             lessonTitle={lesson.title}
             isMainVideo={true}
+            lessonId={lesson.id}
+            videoKey={lesson.video_key}
+            initialResumeTime={initialResumeTime}
             onComplete={onVideoComplete}
             onProgress={onVideoProgress}
           />
@@ -107,18 +116,36 @@ export const ContentRichPreview: React.FC<ContentRichPreviewProps> = ({
       case "text":
       case "mixed":
         return (
-          <MixedContentRenderer
-            lesson={lesson}
-            onMixedContentVideoProgress={onMixedContentVideoProgress}
-            onMixedContentVideoComplete={onMixedContentVideoComplete}
-            onSectionProgress={onSectionProgress}
-            hasQuiz={hasQuiz}
-            hasAssignments={hasAssignments}
-            isLessonCompleted={isLessonCompleted}
-            onSwitchToQuiz={onSwitchToQuiz}
-            onSwitchToAssignment={onSwitchToAssignment}
-            onGoToNextLesson={onGoToNextLesson}
-          />
+          <>
+            {/* Phase 4 (R2): an uploaded lesson video plays above the rich
+                content — mixed/text lessons can carry one too. */}
+            {lesson.video_key && lesson.id ? (
+              <div className="mb-4">
+                <VideoPlayer
+                  videoUrl={lesson.content_data}
+                  lessonTitle={lesson.title}
+                  isMainVideo={true}
+                  lessonId={lesson.id}
+                  videoKey={lesson.video_key}
+                  initialResumeTime={initialResumeTime}
+                  onComplete={onVideoComplete}
+                  onProgress={onVideoProgress}
+                />
+              </div>
+            ) : null}
+            <MixedContentRenderer
+              lesson={lesson}
+              onMixedContentVideoProgress={onMixedContentVideoProgress}
+              onMixedContentVideoComplete={onMixedContentVideoComplete}
+              onSectionProgress={onSectionProgress}
+              hasQuiz={hasQuiz}
+              hasAssignments={hasAssignments}
+              isLessonCompleted={isLessonCompleted}
+              onSwitchToQuiz={onSwitchToQuiz}
+              onSwitchToAssignment={onSwitchToAssignment}
+              onGoToNextLesson={onGoToNextLesson}
+            />
+          </>
         );
 
       default:

@@ -381,6 +381,7 @@ const LearningPage = () => {
     engagementScore,
     lessonScore: hookLessonScore,
     isLessonCompleted,
+    savedVideoTime,
     nextLessonInfo,
     completionThreshold,
     updateReadingProgress,
@@ -3038,6 +3039,7 @@ const LearningPage = () => {
             videoProgress={videoProgress}
             videoCurrentTime={videoCurrentTime}
             videoDuration={videoDuration}
+            initialVideoTime={savedVideoTime}
             moduleScoring={moduleScoring}
             lessonScore={lessonScore}
             currentLessonQuizScore={currentLessonQuizScore}
